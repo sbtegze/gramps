@@ -1,0 +1,15 @@
+register(
+    REPORT,
+    id="descend_outline",
+    name=_("Descendant Outline"),
+    description=_("Produces a list of descendants with lines between the generations"),
+    version="1.0.0",
+    gramps_target_version="6.1",
+    status=STABLE,
+    fname="descendantoutline.py",
+    authors=["sbtegze"],
+    category=CATEGORY_TEXT,
+    reportclass="DescendantOutline",
+    optionclass="DescendantOutlineOptions",
+    report_modes=[REPORT_MODE_GUI, REPORT_MODE_BKI, REPORT_MODE_CLI],
+)
