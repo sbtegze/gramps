@@ -322,7 +322,8 @@ class SvgDrawDoc(BaseDoc, DrawDoc):
 
 
 def units(val):
-    return (val[0] * 35.433, val[1] * 35.433)
+    """convert cm to user units, SVG has 96 of them in an inch"""
+    return (val[0] * 96 / 2.54, val[1] * 96 / 2.54)
 
 
 # ------------------------------------------------------------------------
