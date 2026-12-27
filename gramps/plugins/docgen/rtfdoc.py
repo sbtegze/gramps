@@ -37,6 +37,7 @@ import logging
 from gramps.gen.plug.docgen import (
     BaseDoc,
     TextDoc,
+    FONT_MONOSPACE,
     FONT_SERIF,
     PARA_ALIGN_RIGHT,
     PARA_ALIGN_CENTER,
@@ -109,7 +110,8 @@ class RTFDoc(BaseDoc, TextDoc):
             "{\\rtf1\\ansi\\ansicpg1252\\deff0\n"
             "{\\fonttbl\n"
             "{\\f0\\froman\\fcharset0\\fprq0 Times New Roman;}\n"
-            "{\\f1\\fswiss\\fcharset0\\fprq0 Arial;}}\n"
+            "{\\f1\\fswiss\\fcharset0\\fprq0 Arial;}\n"
+            "{\\f2\\fmodern\\fcharset0\\fprq1 Courier New;}}\n"
             "{\\colortbl\n"
         )
 
@@ -181,6 +183,8 @@ class RTFDoc(BaseDoc, TextDoc):
         fgindex = self.color_map[font.get_color()]
         if font.get_type_face() == FONT_SERIF:
             self.font_type = "\\f0"
+        elif font.get_type_face() == FONT_MONOSPACE:
+            self.font_type = "\\f2"
         else:
             self.font_type = "\\f1"
         self.font_type += "\\fs%d\\cf%d\\cb%d" % (size, fgindex, bgindex)
