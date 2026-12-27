@@ -1,0 +1,15 @@
+register(
+    GRAMPLET,
+    id="Person Siblings",
+    name=_("Person Siblings"),
+    description=_("Gramplet showing the siblings of a person"),
+    version="1.0.0",
+    gramps_target_version="6.1",
+    status=STABLE,
+    fname="personsiblings.py",
+    authors=["sbtegze"],
+    height=200,
+    gramplet="PersonSiblings",
+    gramplet_title=_("Siblings"),
+    navtypes=["Person"],
+)
