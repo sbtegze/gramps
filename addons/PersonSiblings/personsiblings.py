@@ -1,6 +1,8 @@
 #
 # Gramps - a GTK+/GNOME based genealogy program
 #
+# Copyright (C) 2026  sbtegze
+#
 # This program is free software; you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation; either version 2 of the License, or
@@ -19,10 +21,23 @@
 Gramplet showing the siblings of a person.
 """
 
+# -------------------------------------------------------------------------
+#
+# GTK/Gnome modules
+#
+# -------------------------------------------------------------------------
+from gi.repository import Gtk
+
+# -------------------------------------------------------------------------
+#
+# Gramps modules
+#
+# -------------------------------------------------------------------------
 from gramps.gen.const import GRAMPS_LOCALE as glocale
 from gramps.gen.display.name import displayer as name_displayer
-from gramps.gen.lib import ChildRefType
+from gramps.gen.lib import ChildRef, ChildRefType, Family, Person
 from gramps.gen.plug.report.utils import find_spouse
+from gramps.gen.types import PersonHandle
 from gramps.gen.utils.db import get_birth_or_fallback, get_death_or_fallback
 from gramps.gui.listmodel import ListModel, NOSORT
 from gramps.gui.widgets.persistenttreeview import PersistentTreeView
@@ -31,12 +46,17 @@ from gramps.plugins.gramplet.children import Children
 _ = glocale.translation.gettext
 
 
+# -------------------------------------------------------------------------
+#
+# PersonSiblings
+#
+# -------------------------------------------------------------------------
 class PersonSiblings(Children):
     """
     Displays the siblings of a person, including the half-siblings.
     """
 
-    def build_gui(self):
+    def build_gui(self) -> Gtk.Widget:
         """
         Build the GUI interface.
         """
@@ -59,14 +79,23 @@ class PersonSiblings(Children):
         self.model = ListModel(top, titles, event_func=self.edit_person)
         return top
 
-    def db_changed(self):
+    def db_changed(self) -> None:
+        """
+        Update the siblings when a person or family changes.
+        """
         self.connect(self.dbstate.db, "person-update", self.update)
         self.connect(self.dbstate.db, "family-update", self.update)
 
-    def active_changed(self, handle):
+    def active_changed(self, handle: PersonHandle) -> None:
+        """
+        Show the siblings of the new active person.
+        """
         self.update()
 
-    def main(self):
+    def main(self) -> None:
+        """
+        Fill the list with the siblings of the active person.
+        """
         active_handle = self.get_active("Person")
         self.model.clear()
         if active_handle:
@@ -75,7 +104,10 @@ class PersonSiblings(Children):
                 self.add_sibling(handle, other_parent)
         self.set_has_data(self.model.count > 0)
 
-    def update_has_data(self):
+    def update_has_data(self) -> None:
+        """
+        Mark the gramplet as empty if there are no siblings.
+        """
         active_handle = self.get_active("Person")
         if active_handle:
             active = self.dbstate.db.get_person_from_handle(active_handle)
@@ -83,7 +115,9 @@ class PersonSiblings(Children):
         else:
             self.set_has_data(False)
 
-    def get_siblings(self, active_person):
+    def get_siblings(
+        self, active_person: Person | None
+    ) -> list[tuple[PersonHandle, str]]:
         """
         Return the siblings as (handle, other parent) tuples. The other parent
         is the name of the parent a half-sibling does not share with the active
@@ -92,8 +126,8 @@ class PersonSiblings(Children):
         if active_person is None:
             return []
         db = self.dbstate.db
-        siblings = {}
-        parents = []
+        siblings: dict[PersonHandle, str] = {}
+        parents: list[PersonHandle] = []
         for family_handle in active_person.get_parent_family_handle_list():
             family = db.get_family_from_handle(family_handle)
             for child_ref in family.get_child_ref_list():
@@ -121,7 +155,7 @@ class PersonSiblings(Children):
         return list(siblings.items())
 
     @staticmethod
-    def get_parents(family, child_ref):
+    def get_parents(family: Family, child_ref: ChildRef) -> list[PersonHandle]:
         """
         Return the handles of the parents in a family, without step-parents.
         """
@@ -134,7 +168,7 @@ class PersonSiblings(Children):
             if handle and relation not in (ChildRefType.NONE, ChildRefType.STEPCHILD)
         ]
 
-    def add_sibling(self, handle, other_parent):
+    def add_sibling(self, handle: PersonHandle, other_parent: str) -> None:
         """
         Add a sibling to the model.
         """

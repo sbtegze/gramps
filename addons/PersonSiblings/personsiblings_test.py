@@ -1,6 +1,8 @@
 #
 # Gramps - a GTK+/GNOME based genealogy program
 #
+# Copyright (C) 2026  sbtegze
+#
 # This program is free software; you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation; either version 2 of the License, or
@@ -19,26 +21,56 @@
 Tests for the Person Siblings gramplet.
 """
 
+# -------------------------------------------------------------------------
+#
+# Standard Python modules
+#
+# -------------------------------------------------------------------------
 import unittest
 from types import SimpleNamespace
+from typing import Any
 
+# -------------------------------------------------------------------------
+#
+# Gramps modules
+#
+# -------------------------------------------------------------------------
 from gramps.gen.db import DbTxn
 from gramps.gen.db.utils import make_database
 from gramps.gen.lib import ChildRef, ChildRefType, Family, Person, Surname
+from gramps.gen.types import PersonHandle
 from personsiblings import PersonSiblings
 
 
+# -------------------------------------------------------------------------
+#
+# TestPersonSiblings
+#
+# -------------------------------------------------------------------------
 class TestPersonSiblings(unittest.TestCase):
-    def setUp(self):
+    """
+    Tests for finding and showing the siblings.
+    """
+
+    def setUp(self) -> None:
+        """
+        Create an empty database and a gramplet without its window.
+        """
         self.db = make_database("sqlite")
         self.db.load(":memory:")
-        self.gramplet = PersonSiblings.__new__(PersonSiblings)
+        self.gramplet: Any = PersonSiblings.__new__(PersonSiblings)
         self.gramplet.dbstate = SimpleNamespace(db=self.db)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
+        """
+        Close the database.
+        """
         self.db.close()
 
-    def person(self, name):
+    def person(self, name: str) -> PersonHandle:
+        """
+        Store a person with a given name.
+        """
         person = Person()
         person.get_primary_name().set_first_name(name)
         person.get_primary_name().add_surname(Surname())
@@ -46,7 +78,13 @@ class TestPersonSiblings(unittest.TestCase):
             self.db.add_person(person, trans)
         return person.handle
 
-    def family(self, father, mother, *children, relation=ChildRefType.BIRTH):
+    def family(
+        self,
+        father: PersonHandle | None,
+        mother: PersonHandle | None,
+        *children: PersonHandle,
+        relation: int = ChildRefType.BIRTH,
+    ) -> None:
         """Store a family. The relation is the one to the father."""
         family = Family()
         family.set_father_handle(father)
@@ -67,7 +105,10 @@ class TestPersonSiblings(unittest.TestCase):
                 person.add_parent_family_handle(family.handle)
                 self.db.commit_person(person, trans)
 
-    def siblings(self, handle):
+    def siblings(self, handle: PersonHandle) -> list[tuple[str, str]]:
+        """
+        Return the given name and the other parent of the siblings.
+        """
         found = self.gramplet.get_siblings(self.db.get_person_from_handle(handle))
         return [
             (
@@ -79,7 +120,10 @@ class TestPersonSiblings(unittest.TestCase):
             for sibling, other_parent in found
         ]
 
-    def test_full_siblings(self):
+    def test_full_siblings(self) -> None:
+        """
+        Children of the same family have no other parent.
+        """
         child = self.person("C")
         self.family(
             self.person("F"),
@@ -90,7 +134,10 @@ class TestPersonSiblings(unittest.TestCase):
         )
         self.assertEqual(self.siblings(child), [("A", ""), ("B", "")])
 
-    def test_half_siblings_of_both_sides(self):
+    def test_half_siblings_of_both_sides(self) -> None:
+        """
+        Half-siblings follow with the name of their other parent.
+        """
         father, mother, child = self.person("F"), self.person("M"), self.person("C")
         self.family(father, self.person("W"), self.person("A"))
         self.family(father, mother, child, self.person("B"))
@@ -99,13 +146,19 @@ class TestPersonSiblings(unittest.TestCase):
             self.siblings(child), [("B", ""), ("A", "W"), ("D", "Unknown")]
         )
 
-    def test_children_of_stepfather_are_left_out(self):
+    def test_children_of_stepfather_are_left_out(self) -> None:
+        """
+        The own children of a stepfather are no siblings.
+        """
         father, child = self.person("F"), self.person("C")
         self.family(father, self.person("W"), self.person("A"))
         self.family(father, self.person("M"), child, relation=ChildRefType.STEPCHILD)
         self.assertEqual(self.siblings(child), [])
 
-    def test_stepchildren_of_father_are_left_out(self):
+    def test_stepchildren_of_father_are_left_out(self) -> None:
+        """
+        The stepchildren of the father are no siblings.
+        """
         father, child = self.person("F"), self.person("C")
         self.family(father, self.person("M"), child)
         self.family(
@@ -116,14 +169,20 @@ class TestPersonSiblings(unittest.TestCase):
         )
         self.assertEqual(self.siblings(child), [])
 
-    def test_no_siblings(self):
+    def test_no_siblings(self) -> None:
+        """
+        A person may have no parents, or no other children in the family.
+        """
         child = self.person("C")
         self.assertEqual(self.siblings(child), [])
         self.family(self.person("F"), None, child)
         self.assertEqual(self.siblings(child), [])
         self.assertEqual(self.gramplet.get_siblings(None), [])
 
-    def test_rows(self):
+    def test_rows(self) -> None:
+        """
+        The siblings are shown in the rows of the list.
+        """
         child = self.person("C")
         father = self.person("F")
         self.family(father, self.person("M"), child, self.person("B"))
@@ -131,7 +190,7 @@ class TestPersonSiblings(unittest.TestCase):
         self.gramplet.uistate = None
         self.gramplet.set_tooltip = lambda tip: None
         self.gramplet.get_active = lambda nav_type: child
-        has_data = []
+        has_data: list[bool] = []
         self.gramplet.set_has_data = has_data.append
         self.addCleanup(self.gramplet.build_gui().destroy)
         self.gramplet.main()
