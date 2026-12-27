@@ -1,6 +1,8 @@
 #
 # Gramps - a GTK+/GNOME based genealogy program
 #
+# Copyright (C) 2026  sbtegze
+#
 # This program is free software; you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation; either version 2 of the License, or
@@ -22,7 +24,7 @@ Unittest for the tree drawn by the Descendant Outline
 
 # -------------------------------------------------------------------------
 #
-# Python modules
+# Standard Python modules
 #
 # -------------------------------------------------------------------------
 import unittest
@@ -36,9 +38,12 @@ from unittest.mock import MagicMock, patch
 from gramps.gen.const import GRAMPS_LOCALE as glocale
 from gramps.gen.config import config
 from gramps.gen.lib import Date, Event, EventType, Person
+from gramps.gen.plug.docgen import IndexMark
 from gramps.gen.utils.symbols import Symbols
 from gramps.plugins.lib.libcairodoc import CairoDoc
 from descendantoutline import Outline, OutlinePrintinfo, get_event_symbols
+
+MARK = IndexMark("Person")
 
 ROWS = [
     (1, True, "1. Root"),
@@ -64,10 +69,15 @@ TREE = """\
     sp. Third"""
 
 
+# -------------------------------------------------------------------------
+#
+# DescendantTreeTest
+#
+# -------------------------------------------------------------------------
 class DescendantTreeTest(unittest.TestCase):
     """Check the lines connecting the generations"""
 
-    def write_tree(self, rows, doc):
+    def write_tree(self, rows: list[tuple[int, bool, str]], doc: MagicMock) -> None:
         """write the rows to a mock document"""
         outline = Outline()
         for level, is_descendant, text in rows:
@@ -76,21 +86,29 @@ class DescendantTreeTest(unittest.TestCase):
                 outline.start_paragraph("DR-Level%d" % level, number)
             else:
                 outline.start_paragraph("DR-Spouse%d" % level)
-            outline.write_text(text, "mark")
+            outline.write_text(text, MARK)
             outline.end_paragraph()
         outline.write(doc)
 
-    def get_plain_text(self, rows, plain_length=72):
+    def get_plain_text(
+        self, rows: list[tuple[int, bool, str]], plain_length: int = 72
+    ) -> str:
         """return the text written to a plain text document"""
         doc = MagicMock(_cpl=plain_length)
         self.write_tree(rows, doc)
         doc.write_text.assert_not_called()
         return str(doc.write_styled_note.call_args[0][0])
 
-    def test_several_families(self):
+    def test_several_families(self) -> None:
+        """
+        The lines connect the children of all the families.
+        """
         self.assertEqual(self.get_plain_text(ROWS), TREE)
 
-    def test_wrapped_lines_keep_the_connection(self):
+    def test_wrapped_lines_keep_the_connection(self) -> None:
+        """
+        The lines go on next to the wrapped text.
+        """
         rows = [
             (1, True, "1. Root"),
             (2, True, "2. aaaaaaaaaa bbbbbbbbbb 1839-03-02"),
@@ -107,19 +125,22 @@ class DescendantTreeTest(unittest.TestCase):
             "        cccccccccc",
         )
 
-    def test_pages(self):
+    def test_pages(self) -> None:
         """each line is a paragraph, so that the people are in the index"""
         doc = MagicMock(spec=CairoDoc)
         self.write_tree(ROWS, doc)
         doc.write_styled_note.assert_not_called()
         calls = [call[0] for call in doc.write_text.call_args_list]
         self.assertEqual("\n".join(text for text, _mark in calls), TREE)
-        self.assertEqual({mark for _text, mark in calls}, {"mark"})
+        self.assertEqual({mark for _text, mark in calls}, {MARK})
 
-    def test_event_symbols(self):
+    def test_event_symbols(self) -> None:
         """only birth, marriage and death have a symbol"""
 
-        def event(event_type, year):
+        def event(event_type: int, year: int) -> Event:
+            """
+            return an event of a year
+            """
             result = Event()
             result.set_type(event_type)
             date = Date()
@@ -127,7 +148,10 @@ class DescendantTreeTest(unittest.TestCase):
             result.set_date_object(date)
             return result
 
-        def dump(usesymbols, birth_type):
+        def dump(usesymbols: bool, birth_type: int) -> str:
+            """
+            return the text of a person and a marriage
+            """
             doc = MagicMock()
             info = OutlinePrintinfo(
                 doc, None, None, 1, 1, 1, 1, None, glocale, False, -1

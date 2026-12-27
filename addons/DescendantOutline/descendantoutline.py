@@ -1,6 +1,8 @@
 #
 # Gramps - a GTK+/GNOME based genealogy program
 #
+# Copyright (C) 2026  sbtegze
+#
 # This program is free software; you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation; either version 2 of the License, or
@@ -23,10 +25,11 @@ The Descendant Report with lines of characters connecting the generations.
 
 # ------------------------------------------------------------------------
 #
-# Python modules
+# Standard Python modules
 #
 # ------------------------------------------------------------------------
 import textwrap
+from typing import Any
 
 # ------------------------------------------------------------------------
 #
@@ -35,10 +38,21 @@ import textwrap
 # ------------------------------------------------------------------------
 from gramps.gen.config import config
 from gramps.gen.const import GRAMPS_LOCALE as glocale
+from gramps.gen.db.base import DbReadBase
 from gramps.gen.display.place import displayer as _pd
-from gramps.gen.lib import EventType, StyledText, StyledTextTag, StyledTextTagType
-from gramps.gen.plug.docgen import FONT_MONOSPACE
-from gramps.gen.plug.menu import BooleanOption
+from gramps.gen.lib import (
+    Event,
+    EventType,
+    Family,
+    Person,
+    StyledText,
+    StyledTextTag,
+    StyledTextTagType,
+)
+from gramps.gen.plug.docgen import FONT_MONOSPACE, IndexMark, StyleSheet
+from gramps.gen.plug.menu import BooleanOption, Menu
+from gramps.gen.plug.report import MenuReportOptions
+from gramps.gen.user import User
 from gramps.gen.utils.db import (
     get_birth_or_fallback,
     get_death_or_fallback,
@@ -64,7 +78,7 @@ LINE_LENGTH = 72  # characters fitting on a portrait page with the default style
 MIN_TEXT_LENGTH = 20  # keep some room for the text of very deep generations
 
 
-def get_event_symbols():
+def get_event_symbols() -> dict[int, str]:
     """
     Return the genealogical symbols of birth, marriage and death in a dictionary
     with the event types as keys. The one for death is the same as in the views.
@@ -94,31 +108,34 @@ class Outline:
     generations depend on the rows that follow.
     """
 
-    def __init__(self):
-        self.rows = []  # [style name, text, mark]
+    def __init__(self) -> None:
+        """
+        Create an empty outline.
+        """
+        self.rows: list[list] = []  # [style name, text, mark]
 
-    def start_paragraph(self, style_name, leader=None):
+    def start_paragraph(self, style_name: str, leader: str | None = None) -> None:
         """start a new row"""
         self.rows.append([style_name, leader + " " if leader else "", None])
 
-    def write_text(self, text, mark=None):
+    def write_text(self, text: str, mark: IndexMark | None = None) -> None:
         """add text to the last row"""
         self.rows[-1][1] += text
         self.rows[-1][2] = self.rows[-1][2] or mark
 
-    def end_paragraph(self):
+    def end_paragraph(self) -> None:
         """nothing to do, the next row starts with a new paragraph"""
 
-    def __get_prefixes(self):
+    def __get_prefixes(self) -> list[tuple[str, str]]:
         """
         Return the connecting lines of each row as a list of tuples: the prefix
         of the first line and the prefix of the continuation lines.
         """
         prefixes = []
         # Going backwards, the levels at which another sibling follows
-        following = set()
+        following: set[int] = set()
 
-        def bars(count):
+        def bars(count: int) -> str:
             """the vertical lines below the ancestors of the first levels"""
             return "".join(
                 "|   " if level + 1 in following else "    "
@@ -140,7 +157,7 @@ class Outline:
         prefixes.reverse()
         return prefixes
 
-    def get_lines(self, line_length):
+    def get_lines(self, line_length: int) -> list[tuple[str, str, IndexMark | None]]:
         """return the wrapped lines as (style name, text, mark) tuples"""
         result = []
         for row, (first, rest) in zip(self.rows, self.__get_prefixes()):
@@ -152,7 +169,7 @@ class Outline:
                 mark = None
         return result
 
-    def write(self, doc):
+    def write(self, doc: Any) -> None:
         """write the rows with lines connecting the generations"""
         if isinstance(doc, CairoDoc):
             for style_name, line, mark in self.get_lines(LINE_LENGTH):
@@ -182,9 +199,9 @@ class Outline:
 class OutlinePrintinfo(Printinfo):
     """Prints the events with symbols"""
 
-    event_symbols = {}
+    event_symbols: dict[int, str] = {}
 
-    def get_event_text(self, event):
+    def get_event_text(self, event: Event | None) -> str:
         """return the symbol, the date and the place of an event"""
         if not event:
             return ""
@@ -197,7 +214,7 @@ class OutlinePrintinfo(Printinfo):
             text += " - " + _pd.display_event(self.database, event, self.pformat)
         return text
 
-    def dump_string(self, person, family=None):
+    def dump_string(self, person: Person, family: Family | None = None) -> None:
         """generate a descriptive string for a person"""
         string = ""
         if self.showlifespan:
@@ -232,7 +249,9 @@ class OutlinePrintinfo(Printinfo):
 class DescendantOutline(DescendantReport):
     """Descendant Outline"""
 
-    def __init__(self, database, options, user):
+    def __init__(
+        self, database: DbReadBase, options: MenuReportOptions, user: User
+    ) -> None:
         """
         Create the object that produces the report. The arguments are the same as
         those of the Descendant Report.
@@ -256,7 +275,7 @@ class DescendantOutline(DescendantReport):
         if options.menu.get_option_by_name("usesymbols").get_value():
             self.obj_print.event_symbols = get_event_symbols()
 
-    def write_report(self):
+    def write_report(self) -> None:
         """write the title and the outline"""
         DescendantReport.write_report(self)
         self.outline.write(self.doc)
@@ -272,7 +291,7 @@ class DescendantOutlineOptions(DescendantOptions):
     Defines options and provides handling interface.
     """
 
-    def add_menu_options(self, menu):
+    def add_menu_options(self, menu: Menu) -> None:
         """Add the options of the report to the menu."""
         DescendantOptions.add_menu_options(self, menu)
         usesymbols = BooleanOption(_("Show symbols for events"), False)
@@ -281,7 +300,7 @@ class DescendantOutlineOptions(DescendantOptions):
         )
         menu.add_option(_("Report Options"), "usesymbols", usesymbols)
 
-    def make_default_style(self, default_style):
+    def make_default_style(self, default_style: StyleSheet) -> None:
         """Make the default output style for the Descendant Outline."""
         DescendantOptions.make_default_style(self, default_style)
         for level in range(1, 33):
