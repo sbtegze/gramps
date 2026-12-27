@@ -240,9 +240,7 @@ class TestCoupleView(unittest.TestCase):
     # texts
 
     def test_vital_events(self):
-        text = self.text(
-            self.person("P", (BIRTH, 1850, "Alba"), (DEATH, 1900, "Bree"))
-        )
+        text = self.text(self.person("P", (BIRTH, 1850, "Alba"), (DEATH, 1900, "Bree")))
         for part in ("I0000", "1850, Alba", "1900, Bree"):
             self.assertIn(part, text)
 

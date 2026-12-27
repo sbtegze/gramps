@@ -325,9 +325,7 @@ class DescendantGenogram(Report):
         date = self._get_date(event.get_date_object()) if event else ""
         if not date:
             return ""
-        symbol = self.symbols.get(
-            event.type.value, event.type.get_abbreviation(self._)
-        )
+        symbol = self.symbols.get(event.type.value, event.type.get_abbreviation(self._))
         return symbol + " " + date
 
     def get_box(self, person):
@@ -411,9 +409,7 @@ class DescendantGenogram(Report):
         self.top = 2 * self.line_heights["DG-title"]
 
         self.tree_width = max(stop for _start, stop in outline) - left + 2 * EDGE
-        self.width = max(
-            self.tree_width, self.get_text_width("DG-title", self.title)
-        )
+        self.width = max(self.tree_width, self.get_text_width("DG-title", self.title))
         rows = 1 + max(generation for _couple, _x, generation in self.couples)
         self.height = self.top + rows * self.box_height + EDGE
         self.height += (rows - 1) * self.gap_height

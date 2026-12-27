@@ -61,11 +61,10 @@ class TestShortcuts(unittest.TestCase):
         self.dbstate.change_database(self.db)
         self.uistate = MagicMock(window=Gtk.Window())
         self.change_active = MagicMock()
-        self.bookmarks = PersonBookmarks(
-            self.dbstate, self.uistate, self.change_active
-        )
+        self.bookmarks = PersonBookmarks(self.dbstate, self.uistate, self.change_active)
         with DbTxn("test", self.db) as trans:
             self.handles = [self.db.add_person(Person(), trans) for _ in range(10)]
+
     def tearDown(self):
         self.db.close()
 

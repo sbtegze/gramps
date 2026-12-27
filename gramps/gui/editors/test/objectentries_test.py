@@ -137,9 +137,7 @@ class TestEventPlaceEntry(unittest.TestCase):
         )
         self.assertEqual(self.selected(), "., Andrássy út, Budapest, Magyarország")
         self.type(". And")
-        self.assertEqual(
-            self.options(), ["91., Andrássy út, Budapest, Magyarország"]
-        )
+        self.assertEqual(self.options(), ["91., Andrássy út, Budapest, Magyarország"])
         self.assertEqual(self.selected(), "rássy út, Budapest, Magyarország")
         self.assertIsNone(self.event.get_place_handle() or None)
 
@@ -209,9 +207,7 @@ class TestEventPlaceEntry(unittest.TestCase):
         self.type("Fő")
         self.press(Gdk.KEY_Tab)
         self.assertFalse(self.event.get_place_handle())
-        self.assertEqual(
-            self.field.entry.get_text(), "Fő tér, Budapest, Magyarország"
-        )
+        self.assertEqual(self.field.entry.get_text(), "Fő tér, Budapest, Magyarország")
         options = self.options()
         self.assertEqual(len(set(options)), 2)
         self.assertTrue(all("[P" in option for option in options))
