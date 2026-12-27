@@ -1,6 +1,8 @@
 #
 # Gramps - a GTK+/GNOME based genealogy program
 #
+# Copyright (C) 2026  sbtegze
+#
 # This program is free software; you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation; either version 2 of the License, or
@@ -21,9 +23,12 @@ Reports/Graphical Reports/Descendant Genogram.
 
 # ------------------------------------------------------------------------
 #
-# Python modules
+# Standard Python modules
 #
 # ------------------------------------------------------------------------
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator
 from math import cos, pi, sin
 
 # ------------------------------------------------------------------------
@@ -31,13 +36,12 @@ from math import cos, pi, sin
 # Gramps modules
 #
 # ------------------------------------------------------------------------
-from gramps.gen.const import GRAMPS_LOCALE as glocale
-
-_ = glocale.translation.sgettext
 from gramps.gen.config import config
+from gramps.gen.const import GRAMPS_LOCALE as glocale
+from gramps.gen.db.base import DbReadBase
 from gramps.gen.display.name import displayer as _nd
 from gramps.gen.errors import ReportError
-from gramps.gen.lib import EventType, Person
+from gramps.gen.lib import Event, EventType, Person
 from gramps.gen.plug.docgen import (
     FONT_SANS_SERIF,
     INDEX_TYPE_TOC,
@@ -46,16 +50,20 @@ from gramps.gen.plug.docgen import (
     GraphicsStyle,
     IndexMark,
     ParagraphStyle,
+    StyleSheet,
 )
-from gramps.gen.plug.menu import BooleanOption, NumberOption, PersonOption
+from gramps.gen.plug.menu import BooleanOption, Menu, NumberOption, PersonOption
 from gramps.gen.plug.report import MenuReportOptions, Report, stdoptions, utils
 from gramps.gen.proxy import CacheProxyDb
+from gramps.gen.user import User
 from gramps.gen.utils.db import (
     get_birth_or_fallback,
     get_death_or_fallback,
     get_marriage_or_fallback,
 )
 from gramps.gen.utils.symbols import Symbols
+
+_ = glocale.translation.sgettext
 
 # ------------------------------------------------------------------------
 #
@@ -86,17 +94,39 @@ MORE = "\N{HORIZONTAL ELLIPSIS}"  # there are children that are not shown here
 class Box:
     """A person in the chart"""
 
-    def __init__(self, person, lines, mark=None):
+    def __init__(
+        self,
+        person: Person,
+        lines: list[tuple[str, str]],
+        mark: IndexMark | None = None,
+    ) -> None:
+        """
+        Create the box of a person with the lines of its text.
+        """
         self.person = person
         self.lines = lines  # (draw style, text) tuples
         self.mark = mark
         self.x = 0.0  # left side, relative to the couple
 
 
+# -------------------------------------------------------------------------
+#
+# Union
+#
+# -------------------------------------------------------------------------
 class Union:
     """A family of a descendant"""
 
-    def __init__(self, spouse, marriage=(), children=(), more=False):
+    def __init__(
+        self,
+        spouse: Box,
+        marriage: Iterable[str] = (),
+        children: Iterable[Couple] = (),
+        more: bool = False,
+    ) -> None:
+        """
+        Create the family with a spouse, it is placed by the Couple.
+        """
         self.spouse = spouse  # Box
         self.marriage = list(marriage)  # lines of the marriage text
         self.children = list(children)  # Couple objects
@@ -107,6 +137,11 @@ class Union:
         self.level = 0  # of the line above the children, 0 is the highest one
 
 
+# -------------------------------------------------------------------------
+#
+# Couple
+#
+# -------------------------------------------------------------------------
 class Couple:
     """
     A descendant with all the spouses, the root of a subtree.
@@ -115,7 +150,10 @@ class Couple:
     right side. A single couple has the husband on the left side.
     """
 
-    def __init__(self, box, unions=()):
+    def __init__(self, box: Box, unions: Iterable[Union] = ()) -> None:
+        """
+        Place the spouses next to the descendant.
+        """
         self.box = box
         self.x = 0.0  # left side, relative to the parents and later absolute
         self.boxes = [box]
@@ -140,11 +178,11 @@ class Couple:
         # in the order of the stems, the lines of the children do not cross then
         self.unions = left + right
 
-    def get_anchor(self):
+    def get_anchor(self) -> float:
         """where the line of the parents arrives, relative to the parents"""
         return self.x + self.box.x + BOX_WIDTH / 2
 
-    def layout(self):
+    def layout(self) -> list[tuple[float, float]]:
         """
         Place the subtrees of the children next to each other as close as
         possible, and the couple above the middle of the whole subtree.
@@ -153,7 +191,7 @@ class Couple:
         (left, right) tuples: one for the boxes and one for the lines below them
         in each generation. Nothing is reserved below a couple without lines.
         """
-        outline = []
+        outline: list[tuple[float, float]] = []
         parents = [union for union in self.unions if union.children]
         for union in parents:
             gap = FAMILY_GAP
@@ -202,7 +240,7 @@ class Couple:
         return [(0.0, self.width)] + lines + outline
 
     @staticmethod
-    def __set_levels(unions):
+    def __set_levels(unions: list[Union]) -> None:
         """
         Choose the heights of the lines above the children, so that the lines of
         different spouses do not cross: the farther the children are on one side
@@ -216,7 +254,9 @@ class Couple:
             else:
                 union.level = len(unions) - 1
 
-    def walk(self, x=0.0, generation=0):
+    def walk(
+        self, x: float = 0.0, generation: int = 0
+    ) -> Iterator[tuple[Couple, float, int]]:
         """yield the absolute position and the generation of all the couples"""
         x += self.x
         yield self, x, generation
@@ -233,7 +273,9 @@ class Couple:
 class DescendantGenogram(Report):
     """Descendant Genogram"""
 
-    def __init__(self, database, options, user):
+    def __init__(
+        self, database: DbReadBase, options: MenuReportOptions, user: User
+    ) -> None:
         """
         Create the DescendantGenogram object that produces the report.
 
@@ -274,7 +316,7 @@ class DescendantGenogram(Report):
             self.fonts[style_name] = font
             self.line_heights[style_name] = utils.pt2cm(font.get_size()) * LINE_HEIGHT
 
-        self.shown_families = set()
+        self.shown_families: set[str] = set()
         self.root = self.get_couple(person, 1)
 
         self.scale = 1.0
@@ -286,13 +328,13 @@ class DescendantGenogram(Report):
     # Collect the people
     #
     # --------------------------------------------------------------------
-    def get_text_width(self, style_name, text):
+    def get_text_width(self, style_name: str, text: str) -> float:
         """return the width of a text line"""
         return utils.pt2cm(self.doc.string_width(self.fonts[style_name], text))
 
-    def wrap(self, style_name, text, width):
+    def wrap(self, style_name: str, text: str, width: float) -> list[str]:
         """split the text into lines of the given width"""
-        lines = []
+        lines: list[str] = []
         for word in text.split():
             line = lines[-1] + " " + word if lines else word
             if lines and self.get_text_width(style_name, line) <= width:
@@ -301,13 +343,13 @@ class DescendantGenogram(Report):
                 lines.append(word)
         return lines
 
-    def get_name(self, person):
+    def get_name(self, person: Person) -> str:
         """return the name without the separator of a missing surname or given name"""
         name = self._name_display.display(person).strip(COMMAS)
         return name or self._("Unknown")
 
     @staticmethod
-    def get_event_symbols():
+    def get_event_symbols() -> dict[int, str]:
         """return the symbols of the events, the one for death as in the views"""
         symbols = Symbols()
         if config.get("utf8.in-use"):
@@ -320,15 +362,17 @@ class DescendantGenogram(Report):
             EventType.DEATH: death,
         }
 
-    def get_event_text(self, event):
+    def get_event_text(self, event: Event | None) -> str:
         """return the symbol and the date of an event"""
-        date = self._get_date(event.get_date_object()) if event else ""
+        if not event:
+            return ""
+        date = self._get_date(event.get_date_object())
         if not date:
             return ""
         symbol = self.symbols.get(event.type.value, event.type.get_abbreviation(self._))
-        return symbol + " " + date
+        return "%s %s" % (symbol, date)
 
-    def get_box(self, person):
+    def get_box(self, person: Person) -> Box:
         """return the box of a person"""
         width = BOX_WIDTH - 2 * PADDING
         name = self.get_name(person)
@@ -341,7 +385,7 @@ class DescendantGenogram(Report):
             lines += [("DG-text", line) for line in self.wrap("DG-text", text, width)]
         return Box(person, lines, utils.get_person_mark(self.database, person))
 
-    def get_couple(self, person, generation):
+    def get_couple(self, person: Person, generation: int) -> Couple:
         """return the subtree of a person"""
         unions = []
         for family_handle in person.get_family_handle_list():
@@ -390,7 +434,7 @@ class DescendantGenogram(Report):
     # Calculate the sizes
     #
     # --------------------------------------------------------------------
-    def __place_everything(self):
+    def __place_everything(self) -> None:
         """calculate the position of the couples and the size of the tree"""
         outline = self.root.layout()
         left = min(start for start, _stop in outline)
@@ -420,7 +464,7 @@ class DescendantGenogram(Report):
         ):
             self.height += self.gap_height
 
-    def __fit_page(self, resize_page):
+    def __fit_page(self, resize_page: bool) -> None:
         """make the page as large as the tree or the tree as small as the page"""
         paper = self.doc.paper
         if resize_page:
@@ -463,7 +507,7 @@ class DescendantGenogram(Report):
     # Draw
     #
     # --------------------------------------------------------------------
-    def write_report(self):
+    def write_report(self) -> None:
         """draw the tree on a single page"""
         self.left = (self.width - self.tree_width) / 2
         self.doc.start_page()
@@ -476,7 +520,7 @@ class DescendantGenogram(Report):
                 self.__draw_box(box, x + box.x, y)
         self.doc.end_page()
 
-    def __line(self, x1, y1, x2, y2):
+    def __line(self, x1: float, y1: float, x2: float, y2: float) -> None:
         """draw a line"""
         self.doc.draw_line(
             "DG-line",
@@ -486,13 +530,15 @@ class DescendantGenogram(Report):
             y2 * self.scale,
         )
 
-    def __text(self, style, text, x, y, mark=None):
+    def __text(
+        self, style: str, text: str, x: float, y: float, mark: IndexMark | None = None
+    ) -> None:
         """draw a centered text"""
         self.doc.center_text(
             style, text, (x + self.left) * self.scale, y * self.scale, mark
         )
 
-    def __draw_unions(self, couple, x, y):
+    def __draw_unions(self, couple: Couple, x: float, y: float) -> None:
         """draw the lines between the spouses and to the children"""
         bottom = y + self.box_height
         count = len(couple.unions)
@@ -528,7 +574,7 @@ class DescendantGenogram(Report):
                 for anchor in anchors:
                     self.__line(anchor, bar, anchor, bottom + self.gap_height)
 
-    def __draw_box(self, box, x, y):
+    def __draw_box(self, box: Box, x: float, y: float) -> None:
         """draw a person, women have rounded corners"""
         gender = box.person.get_gender()
         left = (x + self.left) * self.scale
@@ -576,22 +622,24 @@ class DescendantGenogramOptions(MenuReportOptions):
     Defines options and provides handling interface.
     """
 
-    def __init__(self, name, dbase):
+    def __init__(self, name: str, dbase: DbReadBase) -> None:
+        """
+        Create the options of the report.
+        """
         self.__db = dbase
-        self.__pid = None
+        self.__pid = PersonOption(_("Center Person"))
         MenuReportOptions.__init__(self, name, dbase)
 
-    def get_subject(self):
+    def get_subject(self) -> str:
         """Return a string that describes the subject of the report."""
         gid = self.__pid.get_value()
         person = self.__db.get_person_from_gramps_id(gid)
         return _nd.display(person)
 
-    def add_menu_options(self, menu):
+    def add_menu_options(self, menu: Menu) -> None:
         """Add the options of the report to the menu."""
         category_name = _("Report Options")
 
-        self.__pid = PersonOption(_("Center Person"))
         self.__pid.set_help(_("The center person for the report"))
         menu.add_option(category_name, "pid", self.__pid)
 
@@ -627,7 +675,7 @@ class DescendantGenogramOptions(MenuReportOptions):
         locale_opt = stdoptions.add_localization_option(menu, category_name)
         stdoptions.add_date_format_option(menu, category_name, locale_opt)
 
-    def make_default_style(self, default_style):
+    def make_default_style(self, default_style: StyleSheet) -> None:
         """Make the default output style for the Descendant Genogram."""
         title = _("The style used for the title.")
         bold_text = _("The bold style used for the text display.")

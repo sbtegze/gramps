@@ -1,6 +1,8 @@
 #
 # Gramps - a GTK+/GNOME based genealogy program
 #
+# Copyright (C) 2026  sbtegze
+#
 # This program is free software; you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation; either version 2 of the License, or
@@ -21,9 +23,10 @@ Unittest for the layout of the Descendant Genogram
 
 # -------------------------------------------------------------------------
 #
-# Python modules
+# Standard Python modules
 #
 # -------------------------------------------------------------------------
+from collections.abc import Iterable
 import unittest
 from unittest.mock import MagicMock
 
@@ -44,24 +47,29 @@ from descendantgenogram import (
 )
 
 
-def box(gender=Person.MALE):
+def box(gender: int = Person.MALE) -> Box:
     """return the box of a new person"""
     person = Person()
     person.set_gender(gender)
     return Box(person, [])
 
 
-def couple(children=(), gender=Person.MALE):
+def couple(children: Iterable[Couple] = (), gender: int = Person.MALE) -> Couple:
     """return a descendant with one spouse"""
     return Couple(box(gender), [Union(box(1 - gender), children=children)])
 
 
+# -------------------------------------------------------------------------
+#
+# DescendantGenogramTest
+#
+# -------------------------------------------------------------------------
 class DescendantGenogramTest(unittest.TestCase):
     """Check the positions calculated by the layout"""
 
-    def check_rows(self, root):
+    def check_rows(self, root: Couple) -> None:
         """check that no boxes of a generation overlap"""
-        rows = {}
+        rows: dict[int, list[float]] = {}
         for item, x, generation in root.walk():
             rows.setdefault(generation, []).extend(x + one.x for one in item.boxes)
         for row in rows.values():
@@ -69,7 +77,7 @@ class DescendantGenogramTest(unittest.TestCase):
             for left, right in zip(row, row[1:]):
                 self.assertGreaterEqual(right - left - BOX_WIDTH, SIBLING_GAP - 1e-6)
 
-    def check_lines(self, root):
+    def check_lines(self, root: Couple) -> None:
         """check that the lines to the children of different spouses do not cross"""
         for item, _x, _generation in root.walk():
             parents = [union for union in item.unions if union.children]
@@ -87,7 +95,10 @@ class DescendantGenogramTest(unittest.TestCase):
                         for child in other.children:
                             self.assertFalse(start <= child.get_anchor() <= stop)
 
-    def test_husband_is_on_the_left(self):
+    def test_husband_is_on_the_left(self) -> None:
+        """
+        the husband is on the left side of his wife
+        """
         for gender in (Person.MALE, Person.FEMALE):
             item = couple(gender=gender)
             husband, wife = item.boxes
@@ -96,7 +107,10 @@ class DescendantGenogramTest(unittest.TestCase):
             self.assertEqual(husband.x, 0)
             self.assertEqual(wife.x, BOX_WIDTH + COUPLE_GAP)
 
-    def test_couple_is_above_the_middle_of_the_children(self):
+    def test_couple_is_above_the_middle_of_the_children(self) -> None:
+        """
+        the lines from a couple start in the middle of the children
+        """
         children = [Couple(box()), couple(), Couple(box())]
         root = couple(children)
         root.layout()
@@ -104,7 +118,10 @@ class DescendantGenogramTest(unittest.TestCase):
         self.assertAlmostEqual(root.unions[0].stem, middle)
         self.check_rows(root)
 
-    def test_several_spouses(self):
+    def test_several_spouses(self) -> None:
+        """
+        the spouses are in order, with the first one on the left side
+        """
         spouses = [box(Person.FEMALE) for _number in range(3)]
         unions = [Union(spouse, children=[Couple(box())]) for spouse in spouses]
         root = Couple(box(), unions)
@@ -121,7 +138,7 @@ class DescendantGenogramTest(unittest.TestCase):
         self.assertEqual(anchors, sorted(anchors))
         self.check_rows(root)
 
-    def test_unknown_spouse(self):
+    def test_unknown_spouse(self) -> None:
         """the other parent of a child is shown, even if nothing is known"""
         parent = Person()
         family = Family()
@@ -156,7 +173,7 @@ class DescendantGenogramTest(unittest.TestCase):
             self.assertEqual(spouse.person.get_gender(), unknown)
             self.assertEqual(spouse.x < result.box.x, unknown == Person.MALE)
 
-    def test_name_without_surname(self):
+    def test_name_without_surname(self) -> None:
         """no separator is left when a part of the name is missing"""
         report = MagicMock()
         report._ = str
@@ -168,12 +185,15 @@ class DescendantGenogramTest(unittest.TestCase):
             ("", "Unknown"),
         ):
             report._name_display.display.return_value = name
-            self.assertEqual(DescendantGenogram.get_name(report, None), expected)
+            self.assertEqual(DescendantGenogram.get_name(report, Person()), expected)
 
-    def test_unequal_families(self):
+    def test_unequal_families(self) -> None:
         """a small second family does not move the couple to the side"""
 
-        def get_root(sizes, big):
+        def get_root(sizes: tuple[int, ...], big: int) -> Couple:
+            """
+            return a descendant with families of the given sizes
+            """
             unions = []
             for number, size in enumerate(sizes):
                 children = [couple([couple()]) for _number in range(size)]
@@ -199,7 +219,7 @@ class DescendantGenogramTest(unittest.TestCase):
         right = max(stop for _start, stop in outline)
         self.assertAlmostEqual(root.box.x + BOX_WIDTH / 2, (left + right) / 2)
 
-    def test_no_room_below_childless_siblings(self):
+    def test_no_room_below_childless_siblings(self) -> None:
         """siblings without children stand next to a couple with a wide subtree"""
         wide = couple([Couple(box()) for _number in range(9)])
         before = [Couple(box()), couple()]
@@ -211,7 +231,10 @@ class DescendantGenogramTest(unittest.TestCase):
             self.assertAlmostEqual(right.x - left.x - left.width, SIBLING_GAP)
         self.check_rows(root)
 
-    def test_subtrees_do_not_overlap(self):
+    def test_subtrees_do_not_overlap(self) -> None:
+        """
+        subtrees of different depth and width have room next to each other
+        """
         wide = couple([couple([couple(), couple()]), couple()], Person.FEMALE)
         deep = couple([couple([couple([couple(), couple(), couple()])])])
         root = couple([couple(), wide, Couple(box()), deep, couple([couple()])])
