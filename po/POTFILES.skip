@@ -470,6 +470,7 @@ gramps/gui/selectors/selectorfactory.py
 #
 # gui.test package
 #
+gramps/gui/test/autocomp_test.py
 gramps/gui/test/display_test.py
 gramps/gui/test/glade_test.py
 gramps/gui/test/user_test.py
@@ -520,11 +521,13 @@ gramps/gui/widgets/undoablebuffer.py
 gramps/gui/widgets/undoableentry.py
 gramps/gui/widgets/undoablestyledbuffer.py
 gramps/gui/widgets/validatedcomboentry.py
+gramps/gui/widgets/wrapbox.py
 #
 # gramps/gui/widgets/test directory
 #
 gramps/gui/widgets/test/__init__.py
 gramps/gui/widgets/test/fanchart_test.py
+gramps/gui/widgets/test/monitoredwidgets_test.py
 gramps/gui/widgets/test/selectionwidget_test.py
 #
 # plugins

@@ -245,7 +245,7 @@ class EditCitation(EditPrimary):
         )
 
         self.tags2 = MonitoredTagList(
-            self.glade.get_object("tag_label"),
+            self.glade.get_object("tag_box"),
             self.glade.get_object("tag_button"),
             self.obj.set_tag_list,
             self.obj.get_tag_list,

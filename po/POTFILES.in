@@ -482,7 +482,6 @@ gramps/gui/editors/editreference.py
 gramps/gui/editors/editreporef.py
 gramps/gui/editors/editrepository.py
 gramps/gui/editors/editsource.py
-gramps/gui/editors/edittaglist.py
 gramps/gui/editors/editurl.py
 gramps/gui/editors/filtereditor.py
 gramps/gui/editors/objectentries.py

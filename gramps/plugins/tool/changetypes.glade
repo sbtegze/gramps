@@ -135,7 +135,6 @@
                     <child internal-child="entry">
                       <object class="GtkEntry" id="new-entry">
                         <property name="can-focus">True</property>
-                        <property name="overwrite-mode">True</property>
                       </object>
                     </child>
                   </object>
@@ -153,7 +152,6 @@
                     <child internal-child="entry">
                       <object class="GtkEntry" id="original-entry">
                         <property name="can-focus">True</property>
-                        <property name="overwrite-mode">True</property>
                       </object>
                     </child>
                   </object>

@@ -419,7 +419,6 @@
                         <child internal-child="entry">
                           <object class="GtkEntry" id="combobox-entry">
                             <property name="can-focus">True</property>
-                            <property name="overwrite-mode">True</property>
                           </object>
                         </child>
                       </object>
@@ -509,6 +508,7 @@ You can set these values via the Geography View by searching the place, or via a
                         <property name="spacing">6</property>
                         <child>
                           <object class="UndoableEntry" id="gid">
+                            <property name="valign">center</property>
                             <property name="width-request">200</property>
                             <property name="visible">True</property>
                             <property name="can-focus">True</property>
@@ -538,6 +538,7 @@ You can set these values via the Geography View by searching the place, or via a
                         </child>
                         <child>
                           <object class="UndoableEntry" id="code_entry">
+                            <property name="valign">center</property>
                             <property name="visible">True</property>
                             <property name="can-focus">True</property>
                             <property name="tooltip-text" translatable="yes">Code associated with this place. Eg Country Code or Postal Code.</property>
@@ -569,7 +570,7 @@ You can set these values via the Geography View by searching the place, or via a
                       </packing>
                     </child>
                     <child>
-                      <object class="GtkLabel" id="tag_label">
+                      <object class="GtkBox" id="tag_box">
                         <property name="visible">True</property>
                         <property name="can-focus">False</property>
                         <property name="halign">start</property>

@@ -157,7 +157,7 @@ class EditPlace(EditPrimary):
         )
 
         self.tags = MonitoredTagList(
-            self.top.get_object("tag_label"),
+            self.top.get_object("tag_box"),
             self.top.get_object("tag_button"),
             self.obj.set_tag_list,
             self.obj.get_tag_list,

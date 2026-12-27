@@ -24,3 +24,14 @@ label.error {
   color: @error_color;
 }
 
+.tag-chip {
+  padding: 1px 3px 1px 8px;
+  border-radius: 10px;
+}
+
+.tag-chip button {
+  min-width: 0px;
+  min-height: 0px;
+  padding: 0px;
+  color: inherit;
+}

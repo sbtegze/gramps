@@ -17,7 +17,7 @@
 # along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
 
-"""Unittest for the events automatically added by editperson.py"""
+"""Unittest for editperson.py"""
 
 # -------------------------------------------------------------------------
 #
@@ -51,6 +51,8 @@ from gramps.gen.lib import (
     EventRoleType,
     EventType,
     Family,
+    Media,
+    MediaRef,
     Person,
     Surname,
 )
@@ -68,12 +70,12 @@ THIS_YEAR = Today().get_year()
 
 # -------------------------------------------------------------------------
 #
-# TestMissingEvents
+# EditPersonTestCase
 #
 # -------------------------------------------------------------------------
-class TestMissingEvents(unittest.TestCase):
+class EditPersonTestCase(unittest.TestCase):
     """
-    Tests for the events added and ordered by the person editor.
+    Base class for the tests of the person editor.
     """
 
     def setUp(self) -> None:
@@ -137,6 +139,17 @@ class TestMissingEvents(unittest.TestCase):
         if person is None:
             person = self.new_person()
         return EditPerson(self.dbstate, self.uistate, [], person)
+
+
+# -------------------------------------------------------------------------
+#
+# TestMissingEvents
+#
+# -------------------------------------------------------------------------
+class TestMissingEvents(EditPersonTestCase):
+    """
+    Tests for the events added and ordered by the person editor.
+    """
 
     def types(self, person: Person) -> list[int]:
         """
@@ -399,6 +412,146 @@ class TestMissingEvents(unittest.TestCase):
         self.assertEqual(self.types(person), [BIRTH])
         self.assertEqual(person.birth_ref_index, 0)
         self.assertEqual(self.db.get_number_of_events(), 1)
+
+
+# -------------------------------------------------------------------------
+#
+# TestControls
+#
+# -------------------------------------------------------------------------
+class TestControls(EditPersonTestCase):
+    """
+    Tests for the gender, photo and surnames in the person editor.
+    """
+
+    def setUp(self) -> None:
+        """
+        Do not add any events.
+        """
+        super().setUp()
+        self.set_option(False)
+
+    def open_named(self, *surnames: str) -> EditPerson:
+        """
+        Open the editor of a new person having the surnames.
+        """
+        person = Person()
+        name = person.get_primary_name()
+        for text in surnames:
+            surname = Surname()
+            surname.set_surname(text)
+            name.add_surname(surname)
+        name.set_primary_surname(0)
+        return self.open(person)
+
+    @staticmethod
+    def surnames(editor: EditPerson) -> list[str]:
+        """
+        Return the surnames of the person edited.
+        """
+        surnames = editor.obj.get_primary_name().get_surname_list()
+        return [surname.get_surname() for surname in surnames]
+
+    def test_unknown_gender(self) -> None:
+        """
+        An unknown gender is marked, but saved without asking.
+        """
+        editor = self.open_named("Smith")
+        warning = editor.top.get_object("gender_warning")
+        self.assertTrue(warning.get_visible())
+        editor.gender.buttons[Person.FEMALE].clicked()
+        self.assertFalse(warning.get_visible())
+        editor.gender.buttons[Person.UNKNOWN].clicked()
+        self.assertTrue(warning.get_visible())
+        editor.save()
+        (person,) = self.db.iter_people()
+        self.assertEqual(person.get_gender(), Person.UNKNOWN)
+
+    def test_every_gender(self) -> None:
+        """
+        Every gender is shown as it is stored.
+        """
+        for gender in (Person.FEMALE, Person.MALE, Person.UNKNOWN, Person.OTHER):
+            person = self.new_person()
+            person.set_gender(gender)
+            editor = self.open(person)
+            self.assertTrue(editor.gender.buttons[gender].get_active())
+            self.assertEqual(editor.obj.get_gender(), gender)
+            editor._do_close()
+
+    def test_surname_list_and_back(self) -> None:
+        """
+        The list of surnames can be left if there is one surname.
+        """
+        editor = self.open_named("Smith")
+        button = editor.multsurnbtn
+        button.clicked()
+        self.assertFalse(editor.singlesurn_active)
+        self.assertTrue(editor.multsurnfr.get_visible())
+        button.clicked()
+        self.assertTrue(editor.singlesurn_active)
+        self.assertFalse(editor.multsurnfr.get_visible())
+        self.assertEqual(self.surnames(editor), ["Smith"])
+        editor._do_close()
+
+    def test_two_surnames(self) -> None:
+        """
+        The list stays until only one surname is left, which is then edited.
+        """
+        editor = self.open_named("Smith", "Jones")
+        self.assertTrue(editor.multsurnbtn.get_active())
+        self.assertFalse(editor.multsurnbtn.get_sensitive())
+        editor.surntab.selection.select_path(0)
+        editor.surntab.del_button_clicked(None)
+        self.assertTrue(editor.multsurnbtn.get_sensitive())
+        editor.multsurnbtn.clicked()
+        self.assertEqual(editor.surname_field.get_value(), "Jones")
+        editor.surname_field.set_text("Brown")
+        self.assertEqual(self.surnames(editor), ["Brown"])
+        editor._do_close()
+
+    def test_empty_surname_is_dropped(self) -> None:
+        """
+        A surname added but not filled in does not block the way back.
+        """
+        editor = self.open_named("Smith")
+        editor.multsurnbtn.clicked()
+        editor.surntab.add_button_clicked(None)
+        self.assertEqual(self.surnames(editor), ["Smith", ""])
+        editor.multsurnbtn.clicked()
+        self.assertEqual(self.surnames(editor), ["Smith"])
+        editor._do_close()
+
+    def test_photo_menu(self) -> None:
+        """
+        A photo can be added if there is none, otherwise opened or edited.
+        """
+        person = self.new_person()
+        editor = self.open(person)
+        self.assertTrue(editor.frame_photo.get_visible())
+        labels = [item.get_label() for item in editor._create_photo_menu()]
+        self.assertEqual(
+            labels, ["Add a new Media record", "Select an existing Media record"]
+        )
+        with DbTxn("test", self.db) as trans:
+            media = Media()
+            self.db.add_media(media, trans)
+        ref = MediaRef()
+        ref.ref = media.handle
+        editor.gallery_tab.add_callback(ref, media)
+        labels = [item.get_label() for item in editor._create_photo_menu()]
+        self.assertEqual(labels, ["View", "Edit Object Properties"])
+        editor._do_close()
+
+    def test_no_photo_in_readonly(self) -> None:
+        """
+        Nothing is offered if a photo cannot be added.
+        """
+        person = self.db.get_person_from_handle(self.make_person())
+        self.db.readonly = True
+        editor = self.open(person)
+        self.assertFalse(editor.frame_photo.get_visible())
+        editor._do_close()
 
 
 if __name__ == "__main__":

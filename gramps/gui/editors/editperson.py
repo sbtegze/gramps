@@ -71,7 +71,7 @@ from .editprimary import EditPrimary
 from .editmediaref import EditMediaRef
 from .editname import EditName
 from gramps.gen.config import config
-from ..dialog import ErrorDialog, ICON
+from ..dialog import ErrorDialog
 from gramps.gen.errors import ValidationError
 
 from .displaytabs import (
@@ -119,7 +119,6 @@ class SingSurn:
         self.top.get_object("originlabel").hide()
         self.top.get_object("originlabel").hide()
         self.top.get_object("cmborigin").hide()
-        self.top.get_object("multsurnamebtn").hide()
 
     def show_all(self):
         # self.top.get_object('prefixlabel').show()
@@ -129,7 +128,6 @@ class SingSurn:
         self.top.get_object("originlabel").show()
         self.top.get_object("originlabel").show()
         self.top.get_object("cmborigin").show()
-        self.top.get_object("multsurnamebtn").show()
 
 
 class EditPerson(EditPrimary):
@@ -316,9 +314,10 @@ class EditPerson(EditPrimary):
 
         self.obj_photo = self.top.get_object("personPix")
         self.frame_photo = self.top.get_object("frame5")
-        self.eventbox = self.top.get_object("eventbox1")
+        self.photo_button = self.top.get_object("photo_button")
         self.singsurnfr = SingSurn(self.top)
         self.multsurnfr = self.top.get_object("hboxmultsurnames")
+        self.multsurnbtn = self.top.get_object("multsurnamebtn")
         self.singlesurn_active = True
 
         self.set_contexteventbox(self.top.get_object("eventboxtop"))
@@ -338,17 +337,10 @@ class EditPerson(EditPrimary):
         self._changed_name(None)
         self.top.get_object("hboxmultsurnames").pack_start(self.surntab, True, True, 0)
 
-        if len(self.obj.get_primary_name().get_surname_list()) > 1:
-            self.multsurnfr.set_size_request(
-                -1, int(config.get("interface.surname-box-height"))
-            )
-            self.singsurnfr.hide_all()
-            self.multsurnfr.show_all()
-            self.singlesurn_active = False
-        else:
-            self.multsurnfr.hide()
-            self.singsurnfr.show_all()
-            self.singlesurn_active = True
+        self.multsurnfr.set_size_request(
+            -1, int(config.get("interface.surname-box-height"))
+        )
+        self._show_surnames(len(self.obj.get_primary_name().get_surname_list()) > 1)
         # if self.pname.get_surname() and not self.pname.get_first_name():
         #    self.given.grab_focus()
         # else:
@@ -369,11 +361,10 @@ class EditPerson(EditPrimary):
 
         self.given.connect("focus-out-event", self._given_focus_out_event)
         self.top.get_object("editnamebtn").connect("clicked", self._edit_name_clicked)
-        self.top.get_object("multsurnamebtn").connect(
-            "clicked", self._mult_surn_clicked
-        )
+        self.multsurnbtn.connect("toggled", self.cb_mult_surn_toggled)
 
-        self.eventbox.connect("button-press-event", self._image_button_press)
+        self.photo_button.connect("clicked", self.cb_photo_clicked)
+        self.photo_button.connect("button-press-event", self.cb_photo_button_press)
         # allow to initiate a drag-and-drop with this person if it has a handle
         if self.added:
             return  # Avoid HandleError if dragging an objet not in db yet
@@ -460,7 +451,7 @@ class EditPerson(EditPrimary):
             self.top.get_object("private"), self.obj, self.db.readonly
         )
 
-        self.gender = widgets.MonitoredMenu(
+        self.gender = widgets.MonitoredRadioButtons(
             self.top.get_object("gender"),
             self.obj.set_gender,
             self.obj.get_gender,
@@ -471,7 +462,9 @@ class EditPerson(EditPrimary):
                 (_("other", "gender"), Person.OTHER),
             ),
             self.db.readonly,
+            self.cb_gender_changed,
         )
+        self.cb_gender_changed()
 
         self.ntype_field = widgets.MonitoredDataType(
             self.top.get_object("ntype"),
@@ -549,7 +542,7 @@ class EditPerson(EditPrimary):
         # other fields
 
         self.tags = widgets.MonitoredTagList(
-            self.top.get_object("tag_label"),
+            self.top.get_object("tag_box"),
             self.top.get_object("tag_button"),
             self.obj.set_tag_list,
             self.obj.get_tag_list,
@@ -744,6 +737,7 @@ class EditPerson(EditPrimary):
             % markup_escape_text(self.get_preview_name(), -1)
         )
         self.name_list.update_defname()
+        self._update_surname_button()
 
     def name_callback(self):
         """
@@ -758,34 +752,10 @@ class EditPerson(EditPrimary):
         self.title.reinit(self.pname.set_title, self.pname.get_title)
         self.suffix.reinit(self.pname.set_suffix, self.pname.get_suffix)
         self.nick.reinit(self.pname.set_nick_name, self.pname.get_nick_name)
-        # part of Single Surname section
-        self.surname_field.reinit(
-            self.pname.get_primary_surname().set_surname,
-            self.pname.get_primary_surname().get_surname,
-        )
-
-        self.prefix.reinit(
-            self.pname.get_primary_surname().set_prefix,
-            self.pname.get_primary_surname().get_prefix,
-        )
-
-        self.ortype_field.reinit(
-            self.pname.get_primary_surname().set_origintype,
-            self.pname.get_primary_surname().get_origintype,
-        )
+        self._reinit_single_surname()
 
         self.__renewmultsurnames()
-
-        if len(self.pname.get_surname_list()) == 1:
-            self.singlesurn_active = True
-        else:
-            self.singlesurn_active = False
-        if self.singlesurn_active:
-            self.multsurnfr.hide()
-            self.singsurnfr.show_all()
-        else:
-            self.singsurnfr.hide_all()
-            self.multsurnfr.show_all()
+        self._show_surnames(len(self.pname.get_surname_list()) != 1)
 
     def build_menu_names(self, person):
         """
@@ -794,56 +764,50 @@ class EditPerson(EditPrimary):
         """
         return (_("Edit Person"), self.get_menu_title())
 
-    def _image_button_press(self, obj, event):
+    def cb_photo_clicked(self, button: Gtk.Button) -> None:
         """
-        Button press event that is caught when a button has been pressed while
-        on the image on the main form.
-
-        This does not apply to the images in galleries, just the image on the
-        main form.
-
+        Show what can be done with the photo.
         """
-        if event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS and event.button == 1:
-            media_list = self.obj.get_media_list()
-            if media_list:
-                media_ref = media_list[0]
-                object_handle = media_ref.get_reference_handle()
-                media_obj = self.db.get_media_from_handle(object_handle)
+        self._create_photo_menu().popup_at_widget(
+            button, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None
+        )
 
-                try:
-                    EditMediaRef(
-                        self.dbstate,
-                        self.uistate,
-                        self.track,
-                        media_obj,
-                        media_ref,
-                        self.load_photo,
-                    )
-                except WindowActiveError:
-                    pass
-
-        elif is_right_click(event):
-            media_list = self.obj.get_media_list()
-            if media_list:
-                photo = media_list[0]
-                self._show_popup(photo, event)
-        # do not propagate further:
+    def cb_photo_button_press(self, button: Gtk.Button, event: Gdk.Event) -> bool:
+        """
+        Show the same menu for a right-click on the photo.
+        """
+        if not is_right_click(event):
+            return False
+        self._create_photo_menu().popup_at_pointer(event)
         return True
 
-    def _show_popup(self, photo, event):
+    def _create_photo_menu(self) -> Gtk.Menu:
         """
-        Look for right-clicks on a picture and create a popup menu of the
-        available actions.
+        Create the menu to open or edit the photo, or to add one if there is
+        none.
+
+        :returns: The menu.
+        :rtype: Gtk.Menu
         """
         self.imgmenu = Gtk.Menu()
-        menu = self.imgmenu
-        obj = self.db.get_media_from_handle(photo.get_reference_handle())
-        if obj:
-            add_menuitem(menu, _("View"), photo, self._popup_view_photo)
-        add_menuitem(
-            menu, _("Edit Object Properties"), photo, self._popup_change_description
-        )
-        menu.popup_at_pointer(event)
+        self.imgmenu.attach_to_widget(self.photo_button)
+        media_list = self.obj.get_media_list()
+        if media_list:
+            items = [
+                (_("View"), self._popup_view_photo),
+                (_("Edit Object Properties"), self._popup_change_description),
+            ]
+        else:
+            items = [
+                (_("Add a new Media record"), self.gallery_tab.add_button_clicked),
+                (
+                    _("Select an existing Media record"),
+                    self.gallery_tab.share_button_clicked,
+                ),
+            ]
+        for label, callback in items:
+            add_menuitem(self.imgmenu, label, None, callback)
+        return self.imgmenu
 
     def _popup_view_photo(self, obj):
         """
@@ -866,14 +830,17 @@ class EditPerson(EditPrimary):
             media_ref = media_list[0]
             object_handle = media_ref.get_reference_handle()
             media_obj = self.db.get_media_from_handle(object_handle)
-            EditMediaRef(
-                self.dbstate,
-                self.uistate,
-                self.track,
-                media_obj,
-                media_ref,
-                self.load_photo,
-            )
+            try:
+                EditMediaRef(
+                    self.dbstate,
+                    self.uistate,
+                    self.track,
+                    media_obj,
+                    media_ref,
+                    self.load_photo,
+                )
+            except WindowActiveError:
+                pass
 
     def _top_contextmenu(self, prefix):
         """
@@ -950,13 +917,13 @@ class EditPerson(EditPrimary):
             return False
         return False
 
-    def _check_for_unknown_gender(self):
-        if self.obj.get_gender() == Person.UNKNOWN:
-            d = GenderDialog(parent=self.window)
-            gender = d.run()
-            d.destroy()
-            if gender >= 0:
-                self.obj.set_gender(gender)
+    def cb_gender_changed(self) -> None:
+        """
+        Show a warning as long as the gender is unknown.
+        """
+        self.top.get_object("gender_warning").set_visible(
+            self.obj.get_gender() == Person.UNKNOWN
+        )
 
     def _update_family_ids(self):
         # Update each of the families child lists to reflect any
@@ -1067,8 +1034,6 @@ class EditPerson(EditPrimary):
             self.ok_button.set_sensitive(True)
             return
 
-        self._check_for_unknown_gender()
-
         self.db.set_birth_death_index(self.obj)
 
         if not self.obj.handle:
@@ -1106,15 +1071,70 @@ class EditPerson(EditPrimary):
         except WindowActiveError:
             pass
 
-    def _mult_surn_clicked(self, obj):
+    def cb_mult_surn_toggled(self, button: Gtk.ToggleButton) -> None:
         """
-        Show the list entry of multiple surnames
+        Switch between the fields of one surname and the list of surnames.
         """
-        self.singsurnfr.hide_all()
-        self.singlesurn_active = False
-        # update multsurnfr for possible changes
-        self.__renewmultsurnames()
-        self.multsurnfr.show_all()
+        multiple = button.get_active()
+        if multiple != self.singlesurn_active:
+            return  # not switched by the user
+        if multiple:
+            # update multsurnfr for possible changes
+            self.__renewmultsurnames()
+        else:
+            surnames = self.pname.get_surname_list()
+            used = [surname for surname in surnames if not surname.is_empty()]
+            if len(surnames) > 1:
+                self.pname.set_surname_list(used or surnames[:1])
+            self._reinit_single_surname()
+        self._show_surnames(multiple)
+
+    def _reinit_single_surname(self) -> None:
+        """
+        Attach the fields of the single surname to the primary surname.
+        """
+        self.surname_field.reinit(
+            self.pname.get_primary_surname().set_surname,
+            self.pname.get_primary_surname().get_surname,
+        )
+
+        self.prefix.reinit(
+            self.pname.get_primary_surname().set_prefix,
+            self.pname.get_primary_surname().get_prefix,
+        )
+
+        self.ortype_field.reinit(
+            self.pname.get_primary_surname().set_origintype,
+            self.pname.get_primary_surname().get_origintype,
+        )
+
+    def _show_surnames(self, multiple: bool) -> None:
+        """
+        Show either the fields of one surname or the list of surnames.
+
+        :param multiple: If the list has to be shown.
+        :type multiple: bool
+        """
+        self.singlesurn_active = not multiple
+        self.multsurnbtn.set_active(multiple)
+        if multiple:
+            self.singsurnfr.hide_all()
+            self.multsurnfr.show_all()
+        else:
+            self.multsurnfr.hide()
+            self.singsurnfr.show_all()
+        self._update_surname_button()
+
+    def _update_surname_button(self) -> None:
+        """
+        Only allow to leave the list of surnames if one surname is left.
+        """
+        used = [
+            surname
+            for surname in self.pname.get_surname_list()
+            if not surname.is_empty()
+        ]
+        self.multsurnbtn.set_sensitive(self.singlesurn_active or len(used) <= 1)
 
     def _update_name(self, name):
         """
@@ -1138,18 +1158,7 @@ class EditPerson(EditPrimary):
             obj.update()
 
         self.__renewmultsurnames()
-
-        if len(self.obj.get_primary_name().get_surname_list()) == 1:
-            self.singlesurn_active = True
-        else:
-            self.singlesurn_active = False
-        if self.singlesurn_active:
-            self.multsurnfr.hide()
-            self.singsurnfr.show_all()
-
-        else:
-            self.singsurnfr.hide_all()
-            self.multsurnfr.show_all()
+        self._show_surnames(len(self.obj.get_primary_name().get_surname_list()) != 1)
 
     def __renewmultsurnames(self):
         """Update mult surnames section with what is presently the
@@ -1195,8 +1204,10 @@ class EditPerson(EditPrimary):
             else:
                 self.load_photo(ref, obj)
         else:
-            self.obj_photo.hide()
-            self.frame_photo.hide()
+            self.obj_photo.set_from_icon_name("gramps-media", Gtk.IconSize.DIALOG)
+            self.obj_photo.set_opacity(0.4)
+            self.photo_button.set_tooltip_text(_("Add a photo"))
+            self.frame_photo.set_visible(not self.db.readonly)
 
     def load_photo(self, ref, obj):
         """
@@ -1209,7 +1220,8 @@ class EditPerson(EditPrimary):
         )
 
         self.obj_photo.set_from_pixbuf(pixbuf)
-        self.obj_photo.show()
+        self.obj_photo.set_opacity(1)
+        self.photo_button.set_tooltip_text(_("View or edit the photo"))
         self.frame_photo.show_all()
 
     def birth_dates_in_order(self, child_ref_list):
@@ -1313,31 +1325,3 @@ class EditPerson(EditPrimary):
         ##        self.gid.destroy()
         EditPrimary._cleanup_on_exit(self)
         # config.save()
-
-
-class GenderDialog(Gtk.MessageDialog):
-    def __init__(self, parent=None):
-        Gtk.MessageDialog.__init__(
-            self,
-            transient_for=parent,
-            modal=True,
-            message_type=Gtk.MessageType.QUESTION,
-        )
-        self.set_icon(ICON)
-        self.set_title("")
-
-        self.set_markup(
-            '<span size="larger" weight="bold">%s</span>'
-            % _("Unknown gender specified")
-        )
-        self.format_secondary_text(
-            _(
-                "The gender of the person is currently unknown. "
-                "Usually, this is a mistake. Please specify the gender."
-            )
-        )
-
-        self.add_button(_("_Male"), Person.MALE)
-        self.add_button(_("_Female"), Person.FEMALE)
-        self.add_button(_("_Other"), Person.OTHER)
-        self.add_button(_("_Unknown"), Person.UNKNOWN)

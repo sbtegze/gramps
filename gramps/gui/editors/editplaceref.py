@@ -154,7 +154,7 @@ class EditPlaceRef(EditReference):
         )
 
         self.tags = MonitoredTagList(
-            self.top.get_object("tag_label"),
+            self.top.get_object("tag_box"),
             self.top.get_object("tag_button"),
             self.source.set_tag_list,
             self.source.get_tag_list,

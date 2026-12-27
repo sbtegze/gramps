@@ -47,6 +47,7 @@ _ENTER = Gdk.keyval_from_name("Enter")
 # -------------------------------------------------------------------------
 from .surnamemodel import SurnameModel
 from .embeddedlist import EmbeddedList, TEXT_EDIT_COL
+from ...autocomp import set_completion
 from ...ddtargets import DdTargets
 from gramps.gen.lib import Surname, NameOriginType
 from ...utils import match_primary_mask, no_match_primary_mask
@@ -282,11 +283,7 @@ class SurnameTab(EmbeddedList):
         # set up autocomplete
         entry = celle.get_child()
         entry.set_width_chars(10)
-        completion = Gtk.EntryCompletion()
-        completion.set_model(self.cmborig)
-        completion.set_minimum_key_length(1)
-        completion.set_text_column(1)
-        entry.set_completion(completion)
+        set_completion(entry, [row[1] for row in self.cmborig])
         #
         celle.connect("changed", self.on_origcmb_change, path, colnr)
 

@@ -125,7 +125,6 @@
                     <child internal-child="entry">
                       <object class="GtkEntry" id="tagcombo-entry">
                         <property name="can-focus">True</property>
-                        <property name="overwrite-mode">True</property>
                       </object>
                     </child>
                     <accelerator key="T" signal="grab_focus" modifiers="GDK_MOD1_MASK"/>

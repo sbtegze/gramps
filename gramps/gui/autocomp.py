@@ -23,6 +23,14 @@ Provide autocompletion functionality.
 
 # -------------------------------------------------------------------------
 #
+# Standard Python modules
+#
+# -------------------------------------------------------------------------
+import unicodedata
+from collections.abc import Iterable
+
+# -------------------------------------------------------------------------
+#
 # GNOME modules
 #
 # -------------------------------------------------------------------------
@@ -32,6 +40,52 @@ from gi.repository import GObject
 from gramps.gen.const import GRAMPS_LOCALE as glocale
 
 _ = glocale.translation.sgettext
+
+
+def get_search_key(text: str) -> str:
+    """
+    Return the text in the form used to search without regard to case.
+
+    :param text: The text to search, or to search for.
+    :type text: str
+    :returns: The normalized text.
+    :rtype: str
+    """
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
+def set_completion(entry: Gtk.Entry, values: Iterable[str]) -> None:
+    """
+    Suggest the values containing the text typed in an entry. The values
+    starting with the text come first.
+
+    :param entry: The entry to add the suggestions to.
+    :type entry: Gtk.Entry
+    :param values: The values to suggest.
+    :type values: Iterable[str]
+    """
+    items = [(get_search_key(value), value) for value in values]
+    store = Gtk.ListStore(GObject.TYPE_STRING)
+
+    def cb_changed(entry: Gtk.Entry) -> None:
+        """
+        Fill the list with the values matching the text.
+        """
+        text = get_search_key(entry.get_text().strip())
+        matches = [item for item in items if text in item[0]] if text else []
+        matches.sort(key=lambda item: not item[0].startswith(text))
+        store.clear()
+        for item in matches:
+            store.append(row=[item[1]])
+
+    entry.connect("changed", cb_changed)
+    completion = Gtk.EntryCompletion()
+    completion.set_model(store)
+    completion.set_minimum_key_length(1)
+    completion.set_text_column(0)
+    # the list only has the matching values
+    completion.set_match_func(lambda *args: True)
+    entry.set_completion(completion)
 
 
 def fill_combo(combo, data_list):
@@ -46,29 +100,14 @@ def fill_combo(combo, data_list):
 
     combo.set_model(store)
     combo.set_entry_text_column(0)
-    completion = Gtk.EntryCompletion()
-    completion.set_model(store)
-    completion.set_minimum_key_length(1)
-    completion.set_text_column(0)
-    combo.get_child().set_completion(completion)
+    set_completion(combo.get_child(), [data for data in data_list if data])
 
 
 def fill_entry(entry, data_list):
     """
     Fill a entry with completion data
     """
-
-    store = Gtk.ListStore(GObject.TYPE_STRING)
-
-    for data in data_list:
-        if data:
-            store.append(row=[data])
-
-    completion = Gtk.EntryCompletion()
-    completion.set_model(store)
-    completion.set_minimum_key_length(1)
-    completion.set_text_column(0)
-    entry.set_completion(completion)
+    set_completion(entry, [data for data in data_list if data])
 
 
 # -------------------------------------------------------------------------
@@ -166,11 +205,7 @@ class StandardCustomSelector:
         # self.selector.set_active(self.active_index)
 
         # make autocompletion work
-        completion = Gtk.EntryCompletion()
-        completion.set_model(completion_store)
-        completion.set_minimum_key_length(1)
-        completion.set_text_column(1)
-        self.selector.get_child().set_completion(completion)
+        set_completion(self.selector.get_child(), [row[1] for row in completion_store])
 
     def create_menu(self):
         """

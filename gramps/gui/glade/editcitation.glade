@@ -236,6 +236,7 @@
                 </child>
                 <child>
                   <object class="UndoableEntry" id="gid">
+                    <property name="valign">center</property>
                     <property name="visible">True</property>
                     <property name="can-focus">True</property>
                     <property name="tooltip-text" translatable="yes">A unique ID to identify the citation</property>
@@ -366,7 +367,7 @@
               </packing>
             </child>
             <child>
-              <object class="GtkLabel" id="tag_label">
+              <object class="GtkBox" id="tag_box">
                 <property name="visible">True</property>
                 <property name="can-focus">False</property>
                 <property name="halign">start</property>

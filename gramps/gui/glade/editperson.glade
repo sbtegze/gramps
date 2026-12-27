@@ -271,14 +271,15 @@
                         <property name="can-focus">False</property>
                         <property name="label-xalign">2.2351741291171123e-10</property>
                         <child>
-                          <object class="GtkEventBox" id="eventbox1">
+                          <object class="GtkButton" id="photo_button">
                             <property name="visible">True</property>
-                            <property name="can-focus">False</property>
+                            <property name="can-focus">True</property>
+                            <property name="receives-default">False</property>
+                            <property name="relief">none</property>
                             <child>
                               <object class="GtkImage" id="personPix">
                                 <property name="visible">True</property>
                                 <property name="can-focus">False</property>
-                                <property name="valign">start</property>
                               </object>
                             </child>
                           </object>
@@ -316,7 +317,6 @@
                         <child internal-child="entry">
                           <object class="GtkEntry" id="ntype-entry">
                             <property name="can-focus">True</property>
-                            <property name="overwrite-mode">True</property>
                           </object>
                         </child>
                       </object>
@@ -340,22 +340,23 @@
                       </object>
                       <packing>
                         <property name="left-attach">2</property>
-                        <property name="top-attach">5</property>
+                        <property name="top-attach">4</property>
                         <property name="width">6</property>
                       </packing>
                     </child>
                     <child>
-                      <object class="GtkButton" id="multsurnamebtn">
+                      <object class="GtkToggleButton" id="multsurnamebtn">
                         <property name="visible">True</property>
                         <property name="can-focus">True</property>
                         <property name="receives-default">True</property>
+                        <property name="valign">start</property>
                         <property name="tooltip-text" translatable="yes">Use Multiple Surnames
 Indicate that the surname consists of different parts. Every surname has its own prefix and a possible connector to the next surname. Eg., the surname Ramón y Cajal can be stored as Ramón, which is inherited from the father, the connector y, and Cajal, which is inherited from the mother.</property>
                         <property name="image">image2</property>
                         <property name="use-underline">True</property>
                         <child internal-child="accessible">
                           <object class="AtkObject" id="multsurnamebtn-atkobject">
-                            <property name="AtkObject::accessible-name" translatable="yes">Add</property>
+                            <property name="AtkObject::accessible-name" translatable="yes">Multiple Surnames</property>
                           </object>
                         </child>
                         <accelerator key="a" signal="activate" modifiers="GDK_CONTROL_MASK"/>
@@ -548,7 +549,6 @@ Indicate that the surname consists of different parts. Every surname has its own
                             <child internal-child="entry">
                               <object class="GtkEntry" id="cmborigin-entry">
                                 <property name="can-focus">True</property>
-                                <property name="overwrite-mode">True</property>
                               </object>
                             </child>
                           </object>
@@ -588,20 +588,28 @@ Indicate that the surname consists of different parts. Every surname has its own
                           </packing>
                         </child>
                         <child>
-                          <object class="GtkComboBox" id="gender">
+                          <object class="GtkBox" id="gender">
+                            <property name="valign">center</property>
                             <property name="visible">True</property>
                             <property name="can-focus">False</property>
-                            <child>
-                              <object class="GtkCellRendererText" id="cellrenderertext2"/>
-                              <attributes>
-                                <attribute name="text">0</attribute>
-                              </attributes>
-                            </child>
                           </object>
                           <packing>
                             <property name="expand">False</property>
                             <property name="fill">True</property>
                             <property name="position">1</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="GtkImage" id="gender_warning">
+                            <property name="can-focus">False</property>
+                            <property name="no-show-all">True</property>
+                            <property name="tooltip-text" translatable="yes">The gender of the person is currently unknown. Usually, this is a mistake. Please specify the gender.</property>
+                            <property name="icon-name">dialog-warning</property>
+                          </object>
+                          <packing>
+                            <property name="expand">False</property>
+                            <property name="fill">True</property>
+                            <property name="position">2</property>
                           </packing>
                         </child>
                         <child>
@@ -617,11 +625,12 @@ Indicate that the surname consists of different parts. Every surname has its own
                           <packing>
                             <property name="expand">False</property>
                             <property name="fill">True</property>
-                            <property name="position">2</property>
+                            <property name="position">3</property>
                           </packing>
                         </child>
                         <child>
                           <object class="UndoableEntry" id="gid">
+                            <property name="valign">center</property>
                             <property name="width-request">130</property>
                             <property name="visible">True</property>
                             <property name="can-focus">True</property>
@@ -632,7 +641,7 @@ Indicate that the surname consists of different parts. Every surname has its own
                           <packing>
                             <property name="expand">False</property>
                             <property name="fill">True</property>
-                            <property name="position">3</property>
+                            <property name="position">4</property>
                           </packing>
                         </child>
                         <child>
@@ -649,18 +658,18 @@ Indicate that the surname consists of different parts. Every surname has its own
                           <packing>
                             <property name="expand">False</property>
                             <property name="fill">True</property>
-                            <property name="position">4</property>
+                            <property name="position">5</property>
                           </packing>
                         </child>
                         <child>
-                          <object class="GtkLabel" id="tag_label">
+                          <object class="GtkBox" id="tag_box">
                             <property name="visible">True</property>
                             <property name="can-focus">False</property>
                           </object>
                           <packing>
                             <property name="expand">True</property>
                             <property name="fill">True</property>
-                            <property name="position">5</property>
+                            <property name="position">6</property>
                           </packing>
                         </child>
                         <child>
@@ -682,7 +691,7 @@ Indicate that the surname consists of different parts. Every surname has its own
                             <property name="expand">False</property>
                             <property name="fill">False</property>
                             <property name="pack-type">end</property>
-                            <property name="position">6</property>
+                            <property name="position">7</property>
                           </packing>
                         </child>
                       </object>

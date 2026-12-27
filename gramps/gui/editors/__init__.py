@@ -41,7 +41,6 @@ from .editplaceref import EditPlaceRef
 from .editrepository import EditRepository
 from .editreporef import EditRepoRef
 from .editsource import EditSource
-from .edittaglist import EditTagList
 from .editurl import EditUrl
 from .editlink import EditLink
 from .filtereditor import FilterEditor, EditFilter

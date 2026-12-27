@@ -27,6 +27,7 @@ __all__ = [
     "MonitoredType",
     "MonitoredDataType",
     "MonitoredMenu",
+    "MonitoredRadioButtons",
     "MonitoredStrMenu",
     "MonitoredDate",
     "MonitoredComboSelectedEntry",
@@ -39,6 +40,8 @@ __all__ = [
 #
 # -------------------------------------------------------------------------
 import logging
+from collections.abc import Callable, Iterable
+from typing import TYPE_CHECKING
 
 _LOG = logging.getLogger(".widgets.monitoredwidgets")
 
@@ -60,19 +63,18 @@ from gi.repository import Pango
 from gramps.gen.const import GRAMPS_LOCALE as glocale
 
 _ = glocale.translation.gettext
-from ..autocomp import StandardCustomSelector, fill_entry
+from ..autocomp import StandardCustomSelector, fill_entry, get_search_key
 from gramps.gen.datehandler import displayer, parser
 from gramps.gen.lib.date import Date, NextYear
+from gramps.gen.db.base import DbReadBase
 from gramps.gen.errors import ValidationError
+from gramps.gen.lib import Tag
+from gramps.gen.types import TagHandle
+from ..utils import get_contrast_color, rgb_to_hex
+from .wrapbox import WrapBox
 
-# -------------------------------------------------------------------------
-#
-# constants
-#
-# ------------------------------------------------------------------------
-
-_RETURN = Gdk.keyval_from_name("Return")
-_KP_ENTER = Gdk.keyval_from_name("KP_Enter")
+if TYPE_CHECKING:
+    from ..displaystate import DisplayState
 
 
 # -------------------------------------------------------------------------
@@ -555,6 +557,87 @@ class MonitoredMenu:
 
 # -------------------------------------------------------------------------
 #
+# MonitoredRadioButtons class
+#
+# -------------------------------------------------------------------------
+class MonitoredRadioButtons:
+    """
+    A row of buttons to choose one of a few values with a single click.
+    """
+
+    def __init__(
+        self,
+        box: Gtk.Box,
+        set_val: Callable[[int], None],
+        get_val: Callable[[], int],
+        mapping: Iterable[tuple[str, int]],
+        readonly: bool = False,
+        changed: Callable[[], None] | None = None,
+    ) -> None:
+        """
+        Create the buttons.
+
+        :param box: The box to put the buttons in.
+        :type box: Gtk.Box
+        :param set_val: The function that sets the value in the object.
+        :type set_val: Callable[[int], None]
+        :param get_val: The function that gets the value of the object.
+        :type get_val: Callable[[], int]
+        :param mapping: The label and value of the buttons.
+        :type mapping: Iterable[tuple[str, int]]
+        :param readonly: If the value cannot be changed.
+        :type readonly: bool
+        :param changed: The function to call after the value was changed.
+        :type changed: Callable[[], None] | None
+        """
+        self.set_val = set_val
+        self.get_val = get_val
+        self.changed = changed
+        self.buttons: dict[int, Gtk.RadioButton] = {}
+
+        box.get_style_context().add_class(Gtk.STYLE_CLASS_LINKED)
+        group = None
+        for label, value in mapping:
+            button = Gtk.RadioButton.new_with_label_from_widget(group, label)
+            group = group or button
+            button.set_mode(False)
+            box.pack_start(button, False, False, 0)
+            self.buttons[value] = button
+        self.force(get_val())
+        for value, button in self.buttons.items():
+            button.connect("toggled", self.cb_toggled, value)
+        box.set_sensitive(not readonly)
+        box.connect("mnemonic-activate", self.cb_mnemonic_activate)
+        box.show_all()
+
+    def force(self, value: int) -> None:
+        """
+        Choose a value.
+
+        :param value: The value to choose.
+        :type value: int
+        """
+        self.buttons[value].set_active(True)
+
+    def cb_toggled(self, button: Gtk.RadioButton, value: int) -> None:
+        """
+        Store the value of the button chosen.
+        """
+        if button.get_active():
+            self.set_val(value)
+            if self.changed:
+                self.changed()
+
+    def cb_mnemonic_activate(self, box: Gtk.Box, group_cycling: bool) -> bool:
+        """
+        Move the focus to the chosen button, without choosing another one.
+        """
+        self.buttons[self.get_val()].grab_focus()
+        return True
+
+
+# -------------------------------------------------------------------------
+#
 # MonitoredStrMenu class
 #
 # -------------------------------------------------------------------------
@@ -831,73 +914,201 @@ class MonitoredComboSelectedEntry:
 # -------------------------------------------------------------------------
 class MonitoredTagList:
     """
-    A MonitoredTagList consists of a label to display a list of tags and a
-    button to invoke the tag editor.
+    A MonitoredTagList shows the tags in their own color, each with a button to
+    remove it, and has a button to choose the tags from a list.
     """
 
     def __init__(
-        self, label, button, set_list, get_list, db, uistate, track, readonly=False
-    ):
-        self.uistate = uistate
-        self.track = track
+        self,
+        box: Gtk.Box,
+        button: Gtk.Button,
+        set_list: Callable[[list[TagHandle]], None],
+        get_list: Callable[[], list[TagHandle]],
+        db: DbReadBase,
+        uistate: "DisplayState",
+        track: list,
+        readonly: bool = False,
+    ) -> None:
+        """
+        Show the tags of the object.
+
+        :param box: The box to show the tags in.
+        :type box: Gtk.Box
+        :param button: The button to open the list of all tags.
+        :type button: Gtk.Button
+        :param set_list: The function that sets the tags of the object.
+        :type set_list: Callable[[list[TagHandle]], None]
+        :param get_list: The function that gets the tags of the object.
+        :type get_list: Callable[[], list[TagHandle]]
+        :param db: The database having the tags.
+        :type db: DbReadBase
+        :param uistate: The display state.
+        :type uistate: DisplayState
+        :param track: The window tracking list.
+        :type track: list
+        :param readonly: If the tags cannot be changed.
+        :type readonly: bool
+        """
         self.db = db
         self.set_list = set_list
+        self.readonly = readonly
+        self.popover: Gtk.Popover | None = None
+        self.checks: list[Gtk.CheckButton] = []
+        self.tag_list = [
+            handle for handle in get_list() if self.db.get_tag_from_handle(handle)
+        ]
 
-        self.tag_list = []
-        for handle in get_list():
-            tag = self.db.get_tag_from_handle(handle)
-            if tag:
-                self.tag_list.append((handle, tag.get_name()))
+        self.box = WrapBox(spacing=6)
+        self.box.set_valign(Gtk.Align.CENTER)
+        box.pack_start(self.box, True, True, 0)
 
-        self.all_tags = []
-        for handle in self.db.get_tag_handles(sort_handles=True):
-            tag = self.db.get_tag_from_handle(handle)
-            self.all_tags.append((tag.get_handle(), tag.get_name()))
-
-        self.label = label
-        self.label.set_halign(Gtk.Align.START)
-        self.label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.button = button
         image = Gtk.Image()
         image.set_from_icon_name("gramps-tag", Gtk.IconSize.MENU)
         button.set_image(image)
         button.set_tooltip_text(_("Edit the tag list"))
-        button.connect("button-press-event", self.cb_edit)
-        button.connect("key-press-event", self.cb_edit)
+        button.set_valign(Gtk.Align.CENTER)
+        button.connect("clicked", self.cb_edit)
         button.set_sensitive(not readonly)
 
         self._display()
 
-    ##    def destroy(self):
-    ##        """
-    ##        Unset all elements that can prevent garbage collection
-    ##        """
-    ##        self.uistate = None
-    ##        self.track = None
-    ##        self.db = None
-    ##        self.set_list = None
-
-    def _display(self):
+    def _display(self) -> None:
         """
         Display the tag list.
         """
-        tag_text = ", ".join(item[1] for item in self.tag_list)
-        self.label.set_text(tag_text)
-        self.label.set_tooltip_text(tag_text)
+        for child in self.box.get_children():
+            child.destroy()
+        for handle in self.tag_list:
+            self.box.add(self._create_chip(self.db.get_tag_from_handle(handle)))
+        self.box.show_all()
 
-    def cb_edit(self, button, event):
+    def _create_chip(self, tag: Tag) -> Gtk.Box:
         """
-        Invoke the tag editor.
-        """
-        if event.type == Gdk.EventType.BUTTON_PRESS or (
-            event.type == Gdk.EventType.KEY_PRESS
-            and event.keyval in (_RETURN, _KP_ENTER)
-        ):
-            from ..editors import EditTagList
+        Create the widget showing a tag.
 
-            editor = EditTagList(self.tag_list, self.all_tags, self.uistate, self.track)
-            if editor.return_list is not None:
-                self.tag_list = editor.return_list
-                self._display()
-                self.set_list([item[0] for item in self.tag_list])
-            return True
-        return False
+        :param tag: The tag to show.
+        :type tag: Tag
+        :returns: The widget having the color of the tag.
+        :rtype: Gtk.Box
+        """
+        chip = Gtk.Box(spacing=3)
+        label = Gtk.Label(label=tag.get_name())
+        label.set_ellipsize(Pango.EllipsizeMode.END)
+        label.set_max_width_chars(20)
+        label.set_tooltip_text(tag.get_name())
+        chip.pack_start(label, False, False, 0)
+        if not self.readonly:
+            button = Gtk.Button.new_from_icon_name(
+                "window-close-symbolic", Gtk.IconSize.MENU
+            )
+            button.set_relief(Gtk.ReliefStyle.NONE)
+            button.set_tooltip_text(_("Remove the tag"))
+            button.connect("clicked", self.cb_remove, tag.get_handle())
+            chip.pack_start(button, False, False, 0)
+
+        color = Gdk.RGBA()
+        color.parse(tag.get_color())
+        text_color = get_contrast_color((color.red, color.green, color.blue))
+        provider = Gtk.CssProvider()
+        provider.load_from_data(
+            (
+                "* { background-color: %s; color: %s; }"
+                % (color.to_string(), rgb_to_hex(text_color))
+            ).encode("utf-8")
+        )
+        context = chip.get_style_context()
+        context.add_class("tag-chip")
+        context.add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        return chip
+
+    def _set_tag(self, handle: TagHandle, active: bool) -> None:
+        """
+        Add or remove a tag, keeping the tags in the order of the list.
+
+        :param handle: The handle of the tag.
+        :type handle: TagHandle
+        :param active: If the object has the tag.
+        :type active: bool
+        """
+        self.tag_list = [
+            item
+            for item in self.db.get_tag_handles(sort_handles=True)
+            if (active if item == handle else item in self.tag_list)
+        ]
+        self.set_list(self.tag_list[:])
+        self._display()
+
+    def cb_remove(self, button: Gtk.Button, handle: TagHandle) -> None:
+        """
+        Remove the tag shown.
+        """
+        self._set_tag(handle, False)
+        self.button.grab_focus()
+
+    def cb_edit(self, button: Gtk.Button) -> None:
+        """
+        Open the list to choose the tags from.
+        """
+        if self.popover:
+            self.popover.destroy()
+        self.popover = Gtk.Popover.new(button)
+        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        vbox.set_border_width(6)
+        search = Gtk.SearchEntry()
+        search.set_placeholder_text(_("Search"))
+        vbox.pack_start(search, False, False, 0)
+
+        checks = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.checks = []
+        for handle in self.db.get_tag_handles(sort_handles=True):
+            name = self.db.get_tag_from_handle(handle).get_name()
+            check = Gtk.CheckButton.new_with_label(name)
+            check.set_active(handle in self.tag_list)
+            check.connect("toggled", self.cb_check_toggled, handle)
+            checks.pack_start(check, False, False, 0)
+            self.checks.append(check)
+        no_match = Gtk.Label(label=_("No matching tags"))
+        no_match.set_no_show_all(True)
+        no_match.set_visible(not self.checks)
+        checks.pack_start(no_match, False, False, 0)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_propagate_natural_height(True)
+        scroll.set_max_content_height(200)
+        scroll.add(checks)
+        vbox.pack_start(scroll, True, True, 0)
+
+        search.connect("search-changed", self.cb_search_changed, no_match)
+        search.connect("activate", self.cb_search_activate)
+        self.popover.add(vbox)
+        vbox.show_all()
+        self.popover.popup()
+        search.grab_focus()
+
+    def cb_check_toggled(self, check: Gtk.CheckButton, handle: TagHandle) -> None:
+        """
+        Add or remove the tag chosen in the list.
+        """
+        self._set_tag(handle, check.get_active())
+
+    def cb_search_changed(self, search: Gtk.SearchEntry, no_match: Gtk.Label) -> None:
+        """
+        Only show the tags containing the text typed.
+        """
+        text = get_search_key(search.get_text().strip())
+        for check in self.checks:
+            check.set_visible(text in get_search_key(check.get_label()))
+        no_match.set_visible(not any(check.get_visible() for check in self.checks))
+
+    def cb_search_activate(self, search: Gtk.SearchEntry) -> None:
+        """
+        Add or remove the first tag found.
+        """
+        # the list is updated with a delay while typing
+        search.emit("search-changed")
+        for check in self.checks:
+            if search.get_text().strip() and check.get_visible():
+                check.set_active(not check.get_active())
+                break

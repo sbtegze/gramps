@@ -119,7 +119,7 @@ class EditRepository(EditPrimary):
         )
 
         self.tags = MonitoredTagList(
-            self.glade.get_object("tag_label"),
+            self.glade.get_object("tag_box"),
             self.glade.get_object("tag_button"),
             self.obj.set_tag_list,
             self.obj.get_tag_list,

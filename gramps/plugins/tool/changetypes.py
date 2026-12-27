@@ -38,6 +38,7 @@ from gramps.gen.const import GRAMPS_LOCALE as glocale
 
 _ = glocale.translation.gettext
 ngettext = glocale.translation.ngettext  # else "nearby" comments are ignored
+from gramps.gui.autocomp import set_completion
 from gramps.gui.utils import ProgressMeter
 from gramps.gui.managedwindow import ManagedWindow
 from gramps.gen.lib import EventType
@@ -176,11 +177,7 @@ class ChangeTypes(tool.BatchTool, ManagedWindow):
         combo.set_wrap_width(4)
         combo.set_model(store)
         combo.set_entry_text_column(0)
-        completion = Gtk.EntryCompletion()
-        completion.set_model(store)
-        completion.set_minimum_key_length(1)
-        completion.set_text_column(0)
-        combo.get_child().set_completion(completion)
+        set_completion(combo.get_child(), [data for data in data_list if data])
 
 
 # ------------------------------------------------------------------------

@@ -170,7 +170,6 @@ Note: several predefined attributes refer to values present in the GEDCOM standa
                       <object class="GtkEntry" id="attr_menu-entry">
                         <property name="can-focus">True</property>
                         <property name="hexpand">True</property>
-                        <property name="overwrite-mode">True</property>
                       </object>
                     </child>
                   </object>
