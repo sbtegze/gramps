@@ -45,6 +45,7 @@ import gi
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import PangoCairo
 from gi.repository import GLib
+from gi.repository import GObject
 from gi.repository import Gdk
 from gi.repository import Gio
 
@@ -942,3 +943,30 @@ def no_match_primary_mask(test_mask, addl_mask=0):
     keymap = Gdk.Keymap.get_for_display(Gdk.Display.get_default())
     primary = keymap.get_modifier_mask(Gdk.ModifierIntent.PRIMARY_ACCELERATOR)
     return (test_mask & (primary | addl_mask)) == 0
+
+
+def clear_selection_on_leave() -> None:
+    """
+    Remove the selection of every text entry when the focus moves to another
+    widget. GTK would leave the text of the entry selected.
+    """
+    from gi.repository import Gtk
+
+    def cb_left(entry: Gtk.Entry) -> bool:
+        """
+        Remove the selection, unless only the window has lost the focus.
+        """
+        if entry.get_realized() and not entry.is_focus():
+            position = entry.get_position()
+            entry.select_region(position, position)
+        return False
+
+    def cb_focus_out(widget: Gtk.Widget, event: Gdk.Event) -> bool:
+        """
+        Wait until it is known which widget has the focus.
+        """
+        if isinstance(widget, Gtk.Entry):
+            GLib.idle_add(cb_left, widget)
+        return True  # keep the hook
+
+    GObject.add_emission_hook(Gtk.Widget, "focus-out-event", cb_focus_out)

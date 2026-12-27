@@ -77,7 +77,7 @@ from gramps.gen.plug import REPORT
 from gramps.gen.plug.report._constants import standalone_categories
 from .plug import PluginWindows, ReportPluginDialog, ToolPluginDialog
 from .plug.report import report, BookSelector
-from .utils import AvailableUpdates, Popup
+from .utils import AvailableUpdates, Popup, clear_selection_on_leave
 from .pluginmanager import GuiPluginManager
 from gramps.gen.relationship import get_relationship_calculator
 from .displaystate import DisplayState, RecentDocsMenu
@@ -305,6 +305,7 @@ class ViewManager(CLIManager):
         self.window.move(horiz_position, vert_position)
 
         self.load_css()
+        clear_selection_on_leave()
 
         self.provider = Gtk.CssProvider()
         self.change_font(font)
