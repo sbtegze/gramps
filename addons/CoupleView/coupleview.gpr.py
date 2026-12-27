@@ -1,0 +1,15 @@
+register(
+    VIEW,
+    id="coupleview",
+    name=_("Couple"),
+    description=_("The view showing a couple with their parents and children"),
+    version="1.0.0",
+    gramps_target_version="6.1",
+    status=STABLE,
+    fname="coupleview.py",
+    authors=["sbtegze"],
+    category=("Relationships", _("Relationships")),
+    viewclass="CoupleView",
+    order=END,
+    stock_icon="gramps-family",
+)
