@@ -439,6 +439,8 @@ gramps/gui/editors/displaytabs/backrefmodel.py
 gramps/gui/editors/displaytabs/buttontab.py
 gramps/gui/editors/displaytabs/citationembedlist.py
 gramps/gui/editors/displaytabs/embeddedlist.py
+gramps/gui/editors/displaytabs/eventbackreflist.py
+gramps/gui/editors/displaytabs/eventbackrefmodel.py
 gramps/gui/editors/displaytabs/eventembedlist.py
 gramps/gui/editors/displaytabs/eventrefmodel.py
 gramps/gui/editors/displaytabs/familyldsembedlist.py

@@ -27,6 +27,8 @@ from gi.repository import GObject
 from gi.repository import Gtk
 from gi.repository import GLib
 
+from typing import Any
+
 from gramps.gen.const import GRAMPS_LOCALE as glocale
 
 _ = glocale.translation.gettext
@@ -36,6 +38,7 @@ _ = glocale.translation.gettext
 # Gramps classes
 #
 # -------------------------------------------------------------------------
+from gramps.gen.lib.primaryobj import PrimaryObject
 from gramps.gen.display.name import displayer as name_displayer
 from gramps.gen.display.place import displayer as place_displayer
 from gramps.gen.utils.db import family_name, get_participant_from_event
@@ -48,9 +51,10 @@ from gramps.gen.utils.db import family_name, get_participant_from_event
 # -------------------------------------------------------------------------
 class BackRefModel(Gtk.ListStore):
     dispstr = _("%(part1)s - %(part2)s")
+    _COLUMN_TYPES: tuple[type, ...] = (str, str, str, str, str)
 
     def __init__(self, sref_list, db):
-        Gtk.ListStore.__init__(self, str, str, str, str, str)
+        Gtk.ListStore.__init__(self, *self._COLUMN_TYPES)
         self.db = db
         self.sref_list = sref_list
         self.count = 0
@@ -152,12 +156,21 @@ class BackRefModel(Gtk.ListStore):
             # we also need to keep class names to get the object type,
             # but we don't need to show that in the view.
 
-            self.hndl_iter[ref[1]] = self.append(
-                row=[_(dtype), gid, name, handle, dtype]
-            )
+            self.add_row([_(dtype), gid, name, handle, dtype], p)
             yield True
         self.loading = False
         yield False
+
+    def add_row(self, values: list[Any], obj: PrimaryObject) -> None:
+        """
+        Add the row of an object that holds a reference.
+
+        :param values: The values of the columns.
+        :type values: list
+        :param obj: The object that holds the reference.
+        :type obj: PrimaryObject
+        """
+        self.hndl_iter[obj.get_handle()] = self.append(row=values)
 
     def delete_row(self, hndl_list):
         """Remove rows of the model based on the handles"""

@@ -256,6 +256,7 @@ class EditEvent(EditPrimary):
             self.uistate,
             self.track,
             handle_list,
+            self.obj,
             "event_editor_references",
         )
         self._add_tab(notebook, self.backref_list)

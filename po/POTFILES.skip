@@ -372,7 +372,6 @@ gramps/gui/editors/displaytabs/childmodel.py
 gramps/gui/editors/displaytabs/citationbackreflist.py
 gramps/gui/editors/displaytabs/citationrefmodel.py
 gramps/gui/editors/displaytabs/eventattrembedlist.py
-gramps/gui/editors/displaytabs/eventbackreflist.py
 gramps/gui/editors/displaytabs/familyattrembedlist.py
 gramps/gui/editors/displaytabs/familybackreflist.py
 gramps/gui/editors/displaytabs/grampstab.py
@@ -401,6 +400,7 @@ gramps/gui/editors/displaytabs/test/gallerytab_test.py
 #
 # gui.editors.test package
 #
+gramps/gui/editors/test/editeventref_test.py
 gramps/gui/editors/test/editperson_test.py
 gramps/gui/editors/test/editreference_test.py
 gramps/gui/editors/test/objectentries_test.py

@@ -35,8 +35,11 @@ from copy import deepcopy
 from gramps.gen.const import GRAMPS_LOCALE as glocale
 
 _ = glocale.translation.sgettext
-from gramps.gen.lib import EventType, NoteType
+from gramps.gen.config import config
+from gramps.gen.lib import EventRef, EventType, NoteType
 from gramps.gen.db import DbTxn
+from gramps.gen.types import PersonHandle
+from gramps.gen.utils.eventsort import sort_event_refs
 from ..glade import Glade
 from .displaytabs import (
     CitationEmbedList,
@@ -299,8 +302,10 @@ class EditEventRef(EditReference):
             self.uistate,
             self.track,
             self.db.find_backlink_handles(self.source.handle),
+            self.source,
             "eventref_editor_references",
             self.enable_warnbox,
+            can_edit=True,
         )
         self._add_tab(notebook, self.backref_tab)
         self.track_ref_for_deletion("backref_tab")
@@ -316,17 +321,53 @@ class EditEventRef(EditReference):
             submenu_label = _("New Event")
         return (_("Event Reference Editor"), submenu_label)
 
+    def _store_participants(
+        self,
+        changes: list[tuple[PersonHandle, EventRef | None, EventRef | None]],
+        trans: DbTxn,
+    ) -> None:
+        """
+        Store the changed references to the event in the people themselves.
+
+        :param changes: Person handle, stored and changed reference. The stored one
+                        is None if it is new, the changed one if it is removed.
+        :type changes: list
+        :param trans: The transaction that stores the event.
+        :type trans: DbTxn
+        """
+        for handle, stored, ref in changes:
+            person = self.db.get_person_from_handle(handle)
+            refs = person.get_event_ref_list()
+            index = len(refs)
+            if stored:
+                index = next(i for i, old in enumerate(refs) if old.is_equal(stored))
+            if ref:
+                ref.set_reference_handle(self.source.get_handle())
+            refs[index : index + 1] = [ref] if ref else []
+            # same as when saving in the person editor
+            if config.get("behavior.fixed-event-order"):
+                sort_event_refs(self.db, refs)
+            self.db.set_birth_death_index(person)
+            self.db.commit_person(person, trans)
+
     def ok_clicked(self, obj):
+        people = self.backref_tab.get_changes()
+        if any(self.backref_tab.is_being_edited(handle) for handle, *_refs in people):
+            return
         if self.source.handle:
             # only commit if it has changed
-            if self.source.serialize() != self.original:
+            changed = self.source.serialize() != self.original
+            if changed or people:
                 with DbTxn(_("Modify Event"), self.db) as trans:
-                    self.commit_event(self.source, trans)
+                    if changed:
+                        self.commit_event(self.source, trans)
+                    self._store_participants(people, trans)
         else:
             if self.check_for_duplicate_id("Event"):
                 return
             with DbTxn(_("Add Event"), self.db) as trans:
                 self.add_event(self.source, trans)
+                self._store_participants(people, trans)
             self.source_ref.ref = self.source.handle
 
         if self.update:
