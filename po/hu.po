@@ -8638,7 +8638,7 @@ msgstr "Elsődleges"
 
 #: ../gramps/gen/lib/eventroletype.py:73
 msgid "Clergy"
-msgstr "Papság"
+msgstr "Lelkész"
 
 #: ../gramps/gen/lib/eventroletype.py:74
 msgid "Celebrant"
@@ -8667,7 +8667,7 @@ msgstr "Adatközlő"
 
 #: ../gramps/gen/lib/eventroletype.py:81
 msgid "Godparent"
-msgstr "keresztszülő"
+msgstr "Keresztszülő"
 
 #: ../gramps/gen/lib/eventroletype.py:84 ../gramps/gui/fs/search_dialog.py:88
 #: ../gramps/gui/fs/search_dialog.py:409
