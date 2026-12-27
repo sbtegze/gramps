@@ -311,6 +311,7 @@ gramps/gen/utils/callback.py
 gramps/gen/utils/callman.py
 gramps/gen/utils/config.py
 gramps/gen/utils/debug.py
+gramps/gen/utils/eventsort.py
 gramps/gen/utils/file.py
 gramps/gen/utils/id.py
 gramps/gen/utils/libformatting.py
@@ -331,6 +332,7 @@ gramps/gen/utils/docgen/tabbeddoc.py
 #
 gramps/gen/utils/test/alive_test.py
 gramps/gen/utils/test/callback_test.py
+gramps/gen/utils/test/eventsort_test.py
 gramps/gen/utils/test/file_test.py
 gramps/gen/utils/test/grampslocale_test.py
 gramps/gen/utils/test/keyword_test.py
@@ -399,7 +401,9 @@ gramps/gui/editors/displaytabs/test/gallerytab_test.py
 #
 # gui.editors.test package
 #
+gramps/gui/editors/test/editperson_test.py
 gramps/gui/editors/test/editreference_test.py
+gramps/gui/editors/test/objectentries_test.py
 #
 # gui.filters package
 #
@@ -562,7 +566,9 @@ gramps/plugins/docgen/__init__.py
 # plugins/docgen/test directory
 #
 gramps/plugins/docgen/test/__init__.py
+gramps/plugins/docgen/test/svgdrawdoc_test.py
 gramps/plugins/docgen/test/latexdoc_test.py
+gramps/plugins/docgen/test/rtfdoc_test.py
 #
 # plugins/drawreport directory
 #

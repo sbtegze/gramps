@@ -321,8 +321,10 @@ class SvgDrawDoc(BaseDoc, DrawDoc):
         self.draw_text(style, text, x, y)
 
 
-def units(val):
-    """convert cm to user units, SVG has 96 of them in an inch"""
+def units(val: tuple[float, float]) -> tuple[float, float]:
+    """
+    Convert cm to user units, SVG has 96 of them in an inch.
+    """
     return (val[0] * 96 / 2.54, val[1] * 96 / 2.54)
 
 
