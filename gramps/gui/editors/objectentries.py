@@ -27,6 +27,7 @@ from gramps.gen.const import GRAMPS_LOCALE as glocale
 _ = glocale.translation.gettext
 import pickle
 import re
+from typing import Any
 
 import logging
 
@@ -49,6 +50,7 @@ from gi.repository import Pango
 # -------------------------------------------------------------------------
 from gramps.gen.config import config
 from gramps.gen.lib import Person, Place, Source, Media, Note
+from gramps.gen.types import PlaceHandle
 from .editperson import EditPerson
 from .editplace import EditPlace
 from .editsource import EditSource
@@ -439,21 +441,28 @@ class PlaceEntry(ObjEntry):
         return cls(self.dbstate, self.uistate, self.track, skip=self.skip)
 
 
+# -------------------------------------------------------------------------
+#
+# EventPlaceEntry
+#
+# -------------------------------------------------------------------------
 class EventPlaceEntry(PlaceEntry):
     """
     Handles the place of an event. If enabled in the preferences, an existing
     place can be typed as long as the event has no place.
     """
 
-    def _init_object(self):
+    def _init_object(self) -> None:
         """Create the entry, shown instead of the label if there is no place"""
-        self.entry = None
+        self.entry: Any = None
         if self.db.readonly or not config.get("behavior.simple-event-place"):
             return
-        self._places = None  # list of (search key, title, handle)
+        # search key, title and handle
+        self._places: list[tuple[str, str, PlaceHandle]] | None = None
         self._typed = ""  # the text without the suggested part
-        self._suggested = None  # handle of the place suggested in the entry
-        self._highlighted = None  # handle of the place selected in the list
+        # the place suggested in the entry, and the one selected in the list
+        self._suggested: PlaceHandle | None = None
+        self._highlighted: PlaceHandle | None = None
         self._idle_id = 0
         self._updating = False
 
@@ -466,27 +475,27 @@ class EventPlaceEntry(PlaceEntry):
         box.reorder_child(self.entry, 0)
 
         # must be connected before the completion connects its own handler
-        self.entry.connect("key-press-event", self._key_pressed)
-        self.entry.connect("changed", self._entry_changed)
-        self.entry.connect("focus-in-event", self._focus_in)
-        self.entry.connect("focus-out-event", self._focus_out)
-        self.entry.connect("destroy", self._entry_destroyed)
+        self.entry.connect("key-press-event", self.cb_key_pressed)
+        self.entry.connect("changed", self.cb_entry_changed)
+        self.entry.connect("focus-in-event", self.cb_focus_in)
+        self.entry.connect("focus-out-event", self.cb_focus_out)
+        self.entry.connect("destroy", self.cb_entry_destroyed)
 
         self.completion = Gtk.EntryCompletion()
         self.completion.set_model(Gtk.ListStore(str, str, str))
         self.completion.set_text_column(0)
-        self.completion.set_match_func(self._match)
+        self.completion.set_match_func(self.cb_match)
         self.completion.set_inline_selection(True)
-        self.completion.connect("cursor-on-match", self._cursor_on_match)
-        self.completion.connect("match-selected", self._match_selected)
+        self.completion.connect("cursor-on-match", self.cb_cursor_on_match)
+        self.completion.connect("match-selected", self.cb_match_selected)
         self.entry.set_completion(self.completion)
 
         self.entry.drag_dest_set(
             Gtk.DestDefaults.ALL, [self._DND_TYPE.target()], Gdk.DragAction.COPY
         )
-        self.entry.connect("drag_data_received", self._entry_drag_data_received)
+        self.entry.connect("drag_data_received", self.cb_entry_drag_data_received)
 
-    def set_button(self, use_add):
+    def set_button(self, use_add: bool) -> None:
         """Show the entry if there is no place, otherwise the label"""
         PlaceEntry.set_button(self, use_add)
         if self.entry:
@@ -497,11 +506,11 @@ class EventPlaceEntry(PlaceEntry):
             self.label_event_box.set_visible(use_add)
 
     @staticmethod
-    def _search_key(text):
+    def _search_key(text: str) -> str:
         """Ignore case and the kind of separator: '91. and' is '91., And'"""
         return re.sub(r"[\s.,]+", " ", text.lstrip()).casefold()
 
-    def _load_places(self):
+    def _load_places(self) -> list[tuple[str, str, PlaceHandle]]:
         """Get the titles of all places, telling apart those with equal title"""
         places = []
         for place in self.db.iter_places():
@@ -513,26 +522,31 @@ class EventPlaceEntry(PlaceEntry):
         duplicates = {
             title for title, following in zip(titles, titles[1:]) if title == following
         }
-        self._places = [item[:3] for item in places]
         model = Gtk.ListStore(str, str, str)
         for key, title, handle, label in places:
             model.append((label if title in duplicates else title, key, handle))
         self.completion.set_model(model)
+        return [item[:3] for item in places]
 
-    def _get_matches(self, text):
+    def _get_matches(self, text: str) -> list[tuple[str, str, PlaceHandle]]:
         """Return the places starting with the text"""
         key = self._search_key(text)
         if not key.strip():
             return []
         if self._places is None:
-            self._load_places()
+            self._places = self._load_places()
         return [item for item in self._places if item[0].startswith(key)]
 
-    def _match(self, completion, dummy, row):
+    def cb_match(
+        self, completion: Gtk.EntryCompletion, dummy: str, row: Gtk.TreeIter
+    ) -> bool:
+        """
+        Return whether the place in a row starts with the typed text
+        """
         key = self._search_key(self._typed)
         return bool(key.strip()) and completion.get_model()[row][1].startswith(key)
 
-    def _set_text(self, text):
+    def _set_text(self, text: str) -> None:
         """Set the text without treating it as typed by the user"""
         self._updating = True
         self.entry.set_text(text)
@@ -540,7 +554,7 @@ class EventPlaceEntry(PlaceEntry):
         self._suggested = None
         self._highlighted = None
 
-    def _entry_changed(self, entry):
+    def cb_entry_changed(self, entry: Gtk.Entry) -> None:
         """Suggest a place if text is added, but not while deleting"""
         if self._updating:
             return
@@ -563,9 +577,9 @@ class EventPlaceEntry(PlaceEntry):
             self._idle_id = 0
         if added and matches:
             # the entry still moves the cursor after this signal
-            self._idle_id = GLib.idle_add(self._suggest, priority=GLib.PRIORITY_HIGH)
+            self._idle_id = GLib.idle_add(self.cb_suggest, priority=GLib.PRIORITY_HIGH)
 
-    def _suggest(self):
+    def cb_suggest(self) -> bool:
         """Show the rest of the first matching place as selected text"""
         self._idle_id = 0
         typed = self._typed
@@ -585,26 +599,26 @@ class EventPlaceEntry(PlaceEntry):
         self.entry.select_region(len(typed), -1)
         return False
 
-    def _suggestion_visible(self):
+    def _suggestion_visible(self) -> bool:
         """Return True if the suggested text is still shown as such"""
-        return self._suggested and self.entry.get_selection_bounds() == (
+        return bool(self._suggested) and self.entry.get_selection_bounds() == (
             len(self._typed),
             self.entry.get_text_length(),
         )
 
-    def _key_pressed(self, entry, event):
+    def cb_key_pressed(self, entry: Gtk.Entry, event: Gdk.Event) -> bool:
         """Accept the suggestion with Tab or Enter"""
         if event.keyval not in (Gdk.KEY_Tab, Gdk.KEY_Return, Gdk.KEY_KP_Enter):
             return False
         if self._idle_id:
             GLib.source_remove(self._idle_id)
-            self._suggest()
+            self.cb_suggest()
         if self._highlighted:
             handle = self._highlighted
-        elif self._suggestion_visible() or self._is_complete():
+        elif self._suggested and (self._suggestion_visible() or self._is_complete()):
             handle = self._suggested
             title = place_displayer.display(self.db, self.get_from_handle(handle))
-            if len([item for item in self._places if item[1] == title]) > 1:
+            if len([item for item in self._places or [] if item[1] == title]) > 1:
                 # complete the text, but let the user choose from the list
                 self._typed = title
                 self._set_text(title)
@@ -615,30 +629,46 @@ class EventPlaceEntry(PlaceEntry):
         self._accept(handle)
         return True
 
-    def _is_complete(self):
+    def _is_complete(self) -> bool:
         """Return True if the suggestion adds nothing to the typed text"""
-        return self._suggested and self.entry.get_text() == self._typed
+        return bool(self._suggested) and self.entry.get_text() == self._typed
 
-    def _accept(self, handle):
+    def _accept(self, handle: PlaceHandle) -> None:
         """Use the place for the event"""
         self.obj_added(self.get_from_handle(handle))
         if self.add_edt.get_window():
             self.add_edt.grab_focus()
 
-    def _cursor_on_match(self, completion, model, treeiter):
+    def cb_cursor_on_match(
+        self,
+        completion: Gtk.EntryCompletion,
+        model: Gtk.TreeModel,
+        treeiter: Gtk.TreeIter,
+    ) -> bool:
+        """
+        Remember the place highlighted in the list
+        """
         self._highlighted = model[treeiter][2]
         return True  # leave the typed text alone
 
-    def _match_selected(self, completion, model, treeiter):
+    def cb_match_selected(
+        self,
+        completion: Gtk.EntryCompletion,
+        model: Gtk.TreeModel,
+        treeiter: Gtk.TreeIter,
+    ) -> bool:
+        """
+        Use the place chosen from the list
+        """
         self._accept(model[treeiter][2])
         return True
 
-    def _focus_in(self, entry, event):
+    def cb_focus_in(self, entry: Gtk.Entry, event: Gdk.Event) -> bool:
         """Places can have been changed in the meantime"""
         self._places = None
         return False
 
-    def _focus_out(self, entry, event):
+    def cb_focus_out(self, entry: Gtk.Entry, event: Gdk.Event) -> bool:
         """Use the place if the text can only mean that one"""
         if self.get_val():
             return False
@@ -650,12 +680,15 @@ class EventPlaceEntry(PlaceEntry):
             self.obj_added(self.get_from_handle((exact or matches)[0][2]))
         return False
 
-    def _entry_destroyed(self, entry):
+    def cb_entry_destroyed(self, entry: Gtk.Entry) -> None:
+        """
+        Do not suggest anything after the editor is closed
+        """
         if self._idle_id:
             GLib.source_remove(self._idle_id)
             self._idle_id = 0
 
-    def _entry_drag_data_received(self, widget, *args):
+    def cb_entry_drag_data_received(self, widget: Gtk.Entry, *args: Any) -> None:
         """Take the dropped place, do not let the entry handle it as text"""
         widget.stop_emission_by_name("drag_data_received")
         self.drag_data_received(widget, *args)

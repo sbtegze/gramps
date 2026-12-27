@@ -1766,6 +1766,18 @@ class GrampsPreferences(ConfigureDialog):
         row += 1
         self.add_checkbox(
             grid,
+            _("Simple event place entry"),
+            row,
+            "behavior.simple-event-place",
+            tooltip=_(
+                "Type the beginning of an existing place when the place of an "
+                "event is empty. Press Tab to accept the suggested place."
+            ),
+        )
+
+        row += 1
+        self.add_checkbox(
+            grid,
             _("Hide LDS tab in person and family editors"),
             row,
             "interface.hide-lds",
@@ -1794,18 +1806,6 @@ class GrampsPreferences(ConfigureDialog):
                 "Order the events by date. Events without a date follow the "
                 "order birth, baptism, marriage, other events, death, cause "
                 "of death, burial."
-            ),
-        )
-
-        row += 1
-        self.add_checkbox(
-            grid,
-            _("Simple event place entry"),
-            row,
-            "behavior.simple-event-place",
-            tooltip=_(
-                "Type the beginning of an existing place when the place of an "
-                "event is empty. Press Tab to accept the suggested place."
             ),
         )
 
