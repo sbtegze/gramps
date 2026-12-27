@@ -52,7 +52,7 @@ from gi.repository import Pango
 #
 # -------------------------------------------------------------------------
 from gramps.gen.config import config
-from gramps.gen.const import CUSTOM_FILTERS
+from gramps.gen.const import CUSTOM_FILTERS, SIZE_LARGE
 from gramps.gen.const import GRAMPS_LOCALE as glocale
 from gramps.gen.datehandler import get_date
 from gramps.gen.db import DbTxn
@@ -64,6 +64,7 @@ from gramps.gen.errors import DatabaseError, WindowActiveError
 from gramps.gen.lib import (
     ChildRef,
     ChildRefType,
+    Date,
     Event,
     EventType,
     Family,
@@ -90,7 +91,13 @@ from gramps.gui.views.bookmarks import PersonBookmarks
 from gramps.gui.views.navigationview import NavigationView
 from gramps.gui.widgets.reorderfam import Reorder
 
-_ = glocale.translation.sgettext
+try:
+    _trans = glocale.get_addon_translator(__file__)
+except ValueError:
+    # the addon is not translated to this language
+    _trans = glocale.translation
+_ = _trans.sgettext
+ngettext = _trans.ngettext
 
 _LEFT_BUTTON = 1
 _RIGHT_BUTTON = 3
@@ -101,8 +108,13 @@ _PADDING = 16
 _FADED = 0.5
 _COLUMN_WIDTH = 320
 _CHILDREN_HEIGHT = 150
-_PHOTO_SIZE = 64
+_PHOTO_WIDTH = 64
+# photos are loaded in at most this height, enough for high resolution screens
+_PHOTO_HEIGHT = 600
 _TAG_SIZE = 10
+
+# dates telling only one end of a period
+_OPEN_ENDED = (Date.MOD_BEFORE, Date.MOD_AFTER, Date.MOD_FROM, Date.MOD_TO)
 
 # icons of the buttons
 _ADD = "list-add"
@@ -162,6 +174,56 @@ def get_death(db: DbReadBase, person: Person) -> Event | None:
     Return the death event of a person, or a fallback such as the burial.
     """
     return get_vital_event(db, person, EventType.DEATH, EventType.is_death_fallback)
+
+
+def get_age_at_death(birth: Event | None, death: Event | None) -> str:
+    """
+    Return the age at death, marked if it is only known roughly. It is empty if
+    a date is missing or open-ended, or if the dates contradict each other.
+    """
+    if not birth or not death:
+        return ""
+    dates = (birth.get_date_object(), death.get_date_object())
+    for date in dates:
+        if not (date.get_valid() and date.get_sort_value()):
+            return ""
+        if date.get_modifier() in _OPEN_ENDED:
+            return ""
+    if (
+        all(date.is_regular() for date in dates)
+        and birth.get_type() in (EventType.BIRTH, EventType.STILLBIRTH)
+        and death.get_type() == EventType.DEATH
+    ):
+        if dates[1].get_sort_value() < dates[0].get_sort_value():
+            return ""
+        return (dates[1] - dates[0]).format(
+            precision=config.get("preferences.age-display-precision")
+        )
+
+    def describe(years: int) -> str:
+        """Return a number of years as text."""
+        return ngettext("{number_of} year", "{number_of} years", years).format(
+            number_of=years
+        )
+
+    # the first and last days that the dates may mean
+    born, died = [
+        [Date(*day).get_sort_value() for day in date.get_start_stop_range()]
+        for date in dates
+    ]
+    # between the middles of the two periods
+    years = round((sum(died) - sum(born)) / 2 / 365.25)
+    if years > 0:
+        return _("about %s") % describe(years)
+    # the periods overlap, so that only the greatest age possible is known
+    longest = died[1] - born[0]
+    if longest < 0 or any(
+        date.get_modifier() == Date.MOD_ABOUT
+        or date.get_quality() == Date.QUAL_ESTIMATED
+        for date in dates
+    ):
+        return ""
+    return "%s %s" % (_("less than"), describe(int(longest / 365.25) + 1))
 
 
 def get_children(
@@ -239,6 +301,35 @@ def get_columns(
         else:
             return columns
         available += 5
+
+
+def load_photo(
+    path: str, rectangle: tuple[int, int, int, int] | None
+) -> GdkPixbuf.Pixbuf:
+    """
+    Return an image, or the part of it selected by the corners of a rectangle.
+
+    :param rectangle: left, top, right and bottom in percents, None for all
+    """
+    left, top, right, bottom = rectangle or (0, 0, 100, 100)
+    left, right = sorted((left, right))
+    top, bottom = sorted((top, bottom))
+    if left == right or top == bottom:
+        left, top, right, bottom = 0, 0, 100, 100
+    try:
+        height = GdkPixbuf.Pixbuf.get_file_info(path)[2]
+        height = min(height, _PHOTO_HEIGHT * 100 // (bottom - top))
+        # thumbnails are too small to fill the panel
+        pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, -1, height, True)
+    except GLib.Error:
+        return get_thumbnail_image(path, rectangle=rectangle)
+    width, height = pixbuf.get_width(), pixbuf.get_height()
+    return pixbuf.new_subpixbuf(
+        width * left // 100,
+        height * top // 100,
+        max(1, width * (right - left) // 100),
+        max(1, height * (bottom - top) // 100),
+    )
 
 
 # -------------------------------------------------------------------------
@@ -320,6 +411,105 @@ class ChildColumns(Gtk.Box):
             for line in islice(lines, length):
                 column.pack_start(line, False, False, 0)
         return False
+
+
+# -------------------------------------------------------------------------
+#
+# Photo
+#
+# -------------------------------------------------------------------------
+class Photo(Gtk.DrawingArea):
+    """
+    A photo scaled to the space allocated, at the top of it. A black ribbon
+    in the corner marks the dead, like in the pedigree view.
+    """
+
+    def __init__(self, pixbuf: GdkPixbuf.Pixbuf, alive: bool) -> None:
+        """
+        Create the widget of the photo of a person.
+        """
+        Gtk.DrawingArea.__init__(self)
+        # clicks belong to the card of the person
+        self.set_has_window(False)
+        self.pixbuf = pixbuf
+        self.alive = alive
+        self.connect("draw", self.cb_draw)
+
+    def get_width(self, height: int) -> int:
+        """
+        Return the width of the photo if it has the given height.
+        """
+        return max(1, height * self.pixbuf.get_width() // self.pixbuf.get_height())
+
+    def cb_draw(self, widget: Gtk.Widget, context: Any) -> bool:
+        """
+        Draw the photo, keeping its proportions.
+        """
+        width, height = self.pixbuf.get_width(), self.pixbuf.get_height()
+        scale = min(
+            self.get_allocated_width() / width, self.get_allocated_height() / height
+        )
+        context.scale(scale, scale)
+        Gdk.cairo_set_source_pixbuf(context, self.pixbuf, 0, 0)
+        context.paint()
+        if not self.alive:
+            size = min(width, height) / 4
+            context.rectangle(0, 0, width, height)
+            context.clip()
+            context.set_source_rgb(0, 0, 0)
+            context.set_line_width(size / 4)
+            # the ends are outside of the photo, and are cut off at its edges
+            context.move_to(-size, 2 * size)
+            context.line_to(2 * size, -size)
+            context.stroke()
+        return False
+
+
+# -------------------------------------------------------------------------
+#
+# PersonContent
+#
+# -------------------------------------------------------------------------
+class PersonContent(Gtk.Box):
+    """
+    The texts on a person, and a photo at the side that is as high as the
+    space of the person, unless it had to cover the texts.
+    """
+
+    def __init__(self, texts: Gtk.Widget, photo: Photo | None) -> None:
+        """
+        Create the contents of the card of a person.
+        """
+        Gtk.Box.__init__(self, spacing=_SPACING)
+        self.texts = texts
+        self.photo = photo
+        self.pack_start(texts, True, True, 0)
+        if photo:
+            # the least width, kept even if the texts have to be shortened
+            photo.set_size_request(_PHOTO_WIDTH, -1)
+            self.pack_end(photo, False, False, 0)
+
+    def do_size_allocate(self, allocation: Gdk.Rectangle) -> None:
+        """
+        Give the photo the width it needs, or the one left free by the texts.
+        """
+        Gtk.Box.do_size_allocate(self, allocation)
+        if not self.photo:
+            return
+        free = allocation.width - self.texts.get_preferred_width()[1] - _SPACING
+        width = min(self.photo.get_width(allocation.height), max(_PHOTO_WIDTH, free))
+        area = Gdk.Rectangle()
+        area.x, area.y = allocation.x, allocation.y
+        area.width = max(1, allocation.width - width - _SPACING)
+        area.height = allocation.height
+        photo_area = Gdk.Rectangle()
+        photo_area.x, photo_area.y = area.x + area.width + _SPACING, area.y
+        photo_area.width, photo_area.height = width, area.height
+        if self.get_direction() == Gtk.TextDirection.RTL:
+            photo_area.x = area.x
+            area.x += width + _SPACING
+        self.texts.size_allocate(area)
+        self.photo.size_allocate(photo_area)
 
 
 # -------------------------------------------------------------------------
@@ -869,9 +1059,12 @@ class CoupleView(NavigationView):
                 ),
             ]
         frame, box = self._build_panel(_("Parents"), pager, buttons, _PADDING)
-        cards = [self._build_card(parent, family_handle) for parent in parents]
+        cards = []
+        # without a family there may be no partner, who could have parents
+        if handle or self.family_handle:
+            cards = [self._build_card(parent, family_handle) for parent in parents]
         for card in cards:
-            card.get_child().set_spacing(4)
+            card.get_child().texts.set_spacing(4)
             box.pack_start(card, False, False, 4)
         self.parent_cards.append(cards)
         return frame
@@ -925,12 +1118,12 @@ class CoupleView(NavigationView):
         card = Gtk.EventBox(visible_window=False)
         self.partner_cards.append(card)
         box.pack_start(card, True, True, 0)
-        content = Gtk.Box(spacing=12)
-        card.add(content)
         grid = Gtk.Grid(column_spacing=16, row_spacing=8, valign=Gtk.Align.START)
-        content.pack_start(grid, True, True, 0)
         if not handle:
-            grid.add(self._build_label("<i>%s</i>" % escape(_("Unknown"))))
+            card.add(grid)
+            # without a family there may be no partner at all
+            if self.family_handle:
+                grid.add(self._build_label("<i>%s</i>" % escape(_("Unknown"))))
             return frame
 
         select = (handle, self.family_handle, None)
@@ -940,17 +1133,13 @@ class CoupleView(NavigationView):
         name.set_hexpand(True)
         grid.attach(name, 1, 0, 1, 1)
         grid.attach(self._build_active_bar(handle == self.get_active()), 1, 1, 1, 1)
-        photo = self._build_photo(person)
-        if photo:
-            # at the side, so that the texts are at the same place without it
-            photo.set_valign(Gtk.Align.START)
-            content.pack_end(photo, False, False, 0)
-        for row, (label, text) in enumerate(self._get_details(person), 2):
+        card.add(PersonContent(grid, self._build_photo(person)))
+        for row, (label, text, age) in enumerate(self._get_details(person), 2):
             title_label = Gtk.Label(label=label, xalign=1, yalign=0)
             title_label.get_style_context().add_class("dim-label")
             self.detail_titles.add_widget(title_label)
             grid.attach(title_label, 0, row, 1, 1)
-            grid.attach(self._build_label(escape(text)), 1, row, 1, 1)
+            grid.attach(self._build_line(text, age), 1, row, 1, 1)
         return frame
 
     @staticmethod
@@ -968,25 +1157,24 @@ class CoupleView(NavigationView):
             )
         return bar
 
-    def _build_photo(self, person: Person) -> Gtk.Image | None:
+    def _build_photo(self, person: Person, small: bool = False) -> Photo | None:
         """
         Return the first image of a person, or None.
+
+        :param small: use the thumbnail, which is fast even for many persons
         """
         for ref in person.get_media_list()[:1]:
             media = self.dbstate.db.get_media_from_handle(ref.ref)
             path = media_path_full(self.dbstate.db, media.get_path())
             if media.get_mime_type().startswith("image") and os.path.isfile(path):
-                pixbuf = get_thumbnail_image(path, rectangle=ref.get_rectangle())
-                scale = min(
-                    1, _PHOTO_SIZE / max(pixbuf.get_width(), pixbuf.get_height())
-                )
-                return Gtk.Image.new_from_pixbuf(
-                    pixbuf.scale_simple(
-                        max(1, int(pixbuf.get_width() * scale)),
-                        max(1, int(pixbuf.get_height() * scale)),
-                        GdkPixbuf.InterpType.BILINEAR,
+                rectangle = ref.get_rectangle()
+                if small:
+                    pixbuf = get_thumbnail_image(
+                        path, rectangle=rectangle, size=SIZE_LARGE
                     )
-                )
+                else:
+                    pixbuf = load_photo(path, rectangle)
+                return Photo(pixbuf, self._is_alive(person))
         return None
 
     def _build_marriage(self, family: Family | None) -> Gtk.Widget:
@@ -1108,6 +1296,23 @@ class CoupleView(NavigationView):
         label.set_tooltip_markup(markup)
         return label
 
+    def _build_line(self, text: str, age: str, markup: str = "%s") -> Gtk.Widget:
+        """
+        Return a line on an event, of which only the text is shortened.
+
+        :param age: age at the event to show after the text, or empty
+        :param markup: format of the line
+        """
+        label = self._build_label(markup % escape(text))
+        if not age:
+            return label
+        age_label = Gtk.Label()
+        age_label.set_markup(markup % escape("(%s)" % age))
+        box = Gtk.Box(spacing=4)
+        box.pack_start(label, False, True, 0)
+        box.pack_start(age_label, False, False, 0)
+        return box
+
     def _build_card(
         self,
         handle: PersonHandle | None,
@@ -1126,20 +1331,22 @@ class CoupleView(NavigationView):
         """
         card = Gtk.EventBox(visible_window=False)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        card.add(box)
+        photo = None
         if handle:
             person = self.dbstate.db.get_person_from_handle(handle)
             select = (handle, family_handle, parent_family)
             widgets = [self._build_name(person, select, prefix, suffix, bold)]
             widgets += [
-                self._build_label("<small>%s</small>" % escape(line))
-                for line in self._describe(person)
+                self._build_line(text, age, "<small>%s</small>")
+                for text, age in self._describe(person)
             ]
+            photo = self._build_photo(person, small=True)
             card.connect("button-press-event", self.cb_card_pressed, *select)
         else:
             widgets = [self._build_label("<i>%s</i>" % escape(_("Unknown")))]
         for widget in widgets:
             box.pack_start(widget, False, False, 0)
+        card.add(PersonContent(box, photo))
         return card
 
     def _build_name(
@@ -1255,52 +1462,73 @@ class CoupleView(NavigationView):
             )
         return ""
 
-    def _describe(self, person: Person) -> list[str]:
+    def _describe(self, person: Person) -> list[tuple[str, str]]:
         """
-        Return the lines on the birth, and the death or age of a person.
+        Return the lines on the birth, and the death or present age of a person,
+        as (text, age at death) pairs.
         """
         lines = []
         birth = get_birth(self.dbstate.db, person)
-        text = self._describe_event(birth)
-        if not (birth and get_date(birth)):
-            text = ", ".join(filter(None, (_("unknown"), text)))
-        lines.append("%s %s" % (self._get_symbol(birth, EventType.BIRTH), text))
+        text = self._describe_vital_event(birth)
+        lines.append(("%s %s" % (self._get_symbol(birth, EventType.BIRTH), text), ""))
         if self._is_alive(person):
             age = self._describe_age(birth)
             if age:
-                lines.append("%s: %s" % (_("Age"), age))
+                lines.append(("%s: %s" % (_("Age"), age), ""))
         else:
             death = get_death(self.dbstate.db, person)
-            text = self._describe_event(death) or _("unknown")
-            lines.append("%s %s" % (self._get_symbol(death), text))
+            text = self._describe_vital_event(death)
+            age = get_age_at_death(birth, death)
+            lines.append(("%s %s" % (self._get_symbol(death), text), age))
         return lines
 
-    def _get_details(self, person: Person) -> list[tuple[str, str]]:
+    def _get_details(self, person: Person) -> list[tuple[str, str, str]]:
         """
-        Return the (title, text) pairs on the birth and death of a partner.
+        Return the (title, text, age at death) tuples on the birth and death of a
+        partner. The baptism is left out if there is none.
         """
         database = self.dbstate.db
 
-        def describe(main_type: int, *others: int) -> tuple[str, str]:
-            """Return the pair of the best event of the given types."""
-            event = get_vital_event(
+        def find(main_type: int, *others: int) -> Event | None:
+            """Return the best event of the given types."""
+            return get_vital_event(
                 database, person, main_type, lambda etype: etype in others
             )
-            title = str(event.get_type() if event else EventType(main_type))
-            return title, self._describe_event(event)
 
-        details = [
-            describe(EventType.BIRTH, EventType.STILLBIRTH),
-            describe(EventType.BAPTISM, EventType.CHRISTEN),
-        ]
+        def describe(
+            event: Event | None, main_type: int, age: str = ""
+        ) -> tuple[str, str, str]:
+            """Return the tuple of an event, or of an unknown one of the type."""
+            title = str(event.get_type() if event else EventType(main_type))
+            return title, self._describe_vital_event(event), age
+
+        birth = find(EventType.BIRTH, EventType.STILLBIRTH)
+        details = [describe(birth, EventType.BIRTH)]
+        baptism = find(EventType.BAPTISM, EventType.CHRISTEN)
+        if baptism:
+            details.append(describe(baptism, EventType.BAPTISM))
         if self._is_alive(person):
             age = self._describe_age(get_birth(database, person))
-            return details + [(_("Age"), age)]
-        title, text = describe(EventType.DEATH)
+            return details + [(_("Age"), age, "")]
+        death = find(EventType.DEATH)
+        burial = find(EventType.BURIAL, EventType.CREMATION)
         return details + [
-            (title, text or _("unknown")),
-            describe(EventType.BURIAL, EventType.CREMATION),
+            describe(
+                death,
+                EventType.DEATH,
+                get_age_at_death(get_birth(database, person), death),
+            ),
+            describe(burial, EventType.BURIAL),
         ]
+
+    def _describe_vital_event(self, event: Event | None) -> str:
+        """
+        Return the date and place of an event, marking an unknown date.
+        """
+        text = self._describe_event(event)
+        if event and get_date(event):
+            return text
+        return ", ".join(filter(None, (_("unknown"), text)))
 
     def _describe_event(self, event: Event | None) -> str:
         """

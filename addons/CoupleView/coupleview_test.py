@@ -27,6 +27,8 @@ Unittest for the couple view
 #
 # -------------------------------------------------------------------------
 from collections.abc import Callable
+import os
+import tempfile
 import unittest
 from types import SimpleNamespace
 from typing import Any
@@ -37,7 +39,9 @@ from unittest.mock import MagicMock, patch
 # GTK/Gnome modules
 #
 # -------------------------------------------------------------------------
+import cairo
 from gi.repository import Gdk
+from gi.repository import GdkPixbuf
 from gi.repository import Gtk
 
 # -------------------------------------------------------------------------
@@ -45,6 +49,7 @@ from gi.repository import Gtk
 # Gramps modules
 #
 # -------------------------------------------------------------------------
+from gramps.gen.config import config
 from gramps.gen.db import DbTxn
 from gramps.gen.db.utils import make_database
 from gramps.gen.dbstate import DbState
@@ -57,6 +62,8 @@ from gramps.gen.lib import (
     EventType,
     Family,
     FamilyRelType,
+    Media,
+    MediaRef,
     Person,
     Place,
     PlaceName,
@@ -68,8 +75,12 @@ from gramps.gen.types import FamilyHandle, PersonHandle
 from gramps.gui.displaystate import History
 from coupleview import (
     CoupleView,
+    PersonContent,
+    Photo,
+    get_age_at_death,
     get_children,
     get_columns,
+    load_photo,
 )
 
 BIRTH = EventType.BIRTH
@@ -223,7 +234,7 @@ class TestCoupleView(unittest.TestCase):
         """
         Return the names on the cards of persons.
         """
-        texts = [self.texts(card)[0] for card in cards]
+        texts = [(self.texts(card) or [""])[0] for card in cards]
         return [text.split("  ")[0].strip("\u2640\u2642, ") for text in texts]
 
     def text(self, handle: PersonHandle) -> str:
@@ -343,31 +354,283 @@ class TestCoupleView(unittest.TestCase):
         Return the titles and texts on a partner.
         """
         person = self.db.get_person_from_handle(handle)
-        return self.view._get_details(person)
+        return [(title, text) for title, text, _ in self.view._get_details(person)]
 
     def test_details_of_dead_partner(self) -> None:
         """
-        A dead partner has four events, even if they are not known.
+        The birth, death and burial of a dead partner are shown even if they
+        are not known, but the baptism only if there is one.
         """
-        person = self.person(
-            "P", (BIRTH, None, None), (BAPTISM, 1850, "Alba"), (BURIAL, 1900, None)
-        )
-        self.assertEqual(
-            self.details(person),
-            [
-                ("Birth", ""),
-                ("Baptism", "1850, Alba"),
-                ("Death", "unknown"),
-                ("Burial", "1900"),
-            ],
-        )
+        for events, expected in (
+            (
+                ((BIRTH, None, None), (BAPTISM, 1850, "Alba"), (BURIAL, 1900, None)),
+                [
+                    ("Birth", "unknown"),
+                    ("Baptism", "1850, Alba"),
+                    ("Death", "unknown"),
+                    ("Burial", "1900"),
+                ],
+            ),
+            (
+                ((BIRTH, None, "Alba"), (DEATH, None, "Bree"), (BURIAL, None, "Bree")),
+                [
+                    ("Birth", "unknown, Alba"),
+                    ("Death", "unknown, Bree"),
+                    ("Burial", "unknown, Bree"),
+                ],
+            ),
+            (
+                ((BAPTISM, None, None), (DEATH, 1900, None)),
+                [
+                    ("Birth", "unknown"),
+                    ("Baptism", "unknown"),
+                    ("Death", "1900"),
+                    ("Burial", "unknown"),
+                ],
+            ),
+        ):
+            self.assertEqual(self.details(self.person("P", *events)), expected)
 
     def test_details_of_living_partner(self) -> None:
         """
         A living partner has an age instead of death and burial.
         """
         details = self.details(self.person("P", (BIRTH, THIS_YEAR - 30, None)))
-        self.assertEqual([title for title, _ in details], ["Birth", "Baptism", "Age"])
+        self.assertEqual([title for title, _ in details], ["Birth", "Age"])
+
+    def test_age_at_death(self) -> None:
+        """
+        The age is marked if the dates do not tell it exactly.
+        """
+
+        def event(etype: int, *day: int, **kwargs: int) -> Event:
+            """
+            Return an event on a day, with a modifier or quality of its date.
+            """
+            date = Date(*day)
+            if "stop" in kwargs:
+                date.set(
+                    modifier=Date.MOD_RANGE,
+                    value=(0, 0, day[0], False, 0, 0, kwargs["stop"], False),
+                )
+            date.set_modifier(kwargs.get("modifier", date.get_modifier()))
+            date.set_quality(kwargs.get("quality", Date.QUAL_NONE))
+            result = Event()
+            result.set_type(etype)
+            result.set_date_object(date)
+            return result
+
+        birth = event(BIRTH, 1795, 8, 22)
+        death = event(DEATH, 1856, 10, 3)
+        for born, died, expected in (
+            (birth, death, "61 years"),
+            (birth, event(DEATH, 1856, 1, 21), "60 years"),
+            (birth, event(DEATH, 1795, 10, 25), "2 months"),
+            # incomplete dates
+            (event(BIRTH, 1795), death, "about 61 years"),
+            (event(BIRTH, 1800), event(DEATH, 1850), "about 50 years"),
+            (birth, event(DEATH, 1856, 2), "about 60 years"),
+            (birth, event(DEATH, 1795), "less than 1 year"),
+            # overlapping periods
+            (event(BIRTH, 1850), event(DEATH, 1850), "less than 1 year"),
+            (
+                event(BIRTH, 1945, stop=1947),
+                event(DEATH, 1945, stop=1947),
+                "less than 3 years",
+            ),
+            (event(BIRTH, 1945, stop=1950), event(DEATH, 1946), "less than 2 years"),
+            (event(BIRTH, 1850), event(DEATH, 1850, modifier=Date.MOD_ABOUT), ""),
+            # estimated dates
+            (event(BIRTH, 1800, modifier=Date.MOD_ABOUT), death, "about 56 years"),
+            (
+                birth,
+                event(DEATH, 1840, 2, quality=Date.QUAL_ESTIMATED),
+                "about 44 years",
+            ),
+            (event(BIRTH, 1790, stop=1800), death, "about 61 years"),
+            # other events
+            (event(BAPTISM, 1795, 8, 25), death, "about 61 years"),
+            (birth, event(BURIAL, 1856, 10, 5), "about 61 years"),
+            # not known
+            (birth, event(DEATH, 1856, modifier=Date.MOD_BEFORE), ""),
+            (event(BIRTH, 1795, modifier=Date.MOD_AFTER), death, ""),
+            (death, birth, ""),
+            (event(BIRTH, 1900), event(DEATH, 1850), ""),
+            (birth, None, ""),
+            (Event(), death, ""),
+        ):
+            self.assertEqual(get_age_at_death(born, died), expected)
+
+        # a preference of Gramps, on by default
+        died = event(DEATH, 1856, 8, 21)
+        self.addCleanup(config.set, "preferences.age-rounded-year", True)
+        for rounded, expected in ((True, "61 years"), (False, "60 years")):
+            config.set("preferences.age-rounded-year", rounded)
+            self.assertEqual(get_age_at_death(birth, died), expected)
+
+    def test_age_after_death(self) -> None:
+        """
+        The age follows the death of parents, partners and children.
+        """
+        events = ((BIRTH, 1800, None), (DEATH, 1850, "Alba"), (BURIAL, 1851, None))
+        parent, person, child = [self.person(name, *events) for name in "FPC"]
+        self.family(parent, None, person)
+        self.family(person, None, child)
+        self.view.goto_handle(person)
+        for card in (
+            self.view.parent_cards[0][0],
+            self.view.partner_cards[0],
+            self.view.child_cards[0],
+        ):
+            texts = self.texts(card)
+            age = texts.index("(about 50 years)")
+            self.assertTrue(texts[age - 1].endswith("1850, Alba"))
+            self.assertEqual(sum("years" in text for text in texts), 1)
+
+    def test_age_is_not_shortened(self) -> None:
+        """
+        A long place is shortened, but not the age after it.
+        """
+        line = self.view._build_line("1850, " + 20 * "Alba ", "50 years")
+        window = Gtk.OffscreenWindow()
+        window.add(line)
+        window.show_all()
+        area = Gdk.Rectangle()
+        area.width, area.height = 200, 20
+        line.size_allocate(area)
+        text, age = line.get_children()
+        self.assertTrue(text.get_layout().is_ellipsized())
+        self.assertFalse(age.get_layout().is_ellipsized())
+        place = age.get_allocation()
+        self.assertGreaterEqual(place.width, age.get_preferred_width()[1])
+        self.assertLessEqual(place.x + place.width, 200)
+        window.destroy()
+
+    # photos
+
+    @staticmethod
+    def allocate(
+        photo_size: tuple[int, int], width: int, height: int
+    ) -> tuple[Gdk.Rectangle, Gdk.Rectangle, int]:
+        """
+        Return the places of the texts and the photo, and the width of the
+        texts, in a panel of the given size.
+        """
+        pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, *photo_size)
+        texts = Gtk.Label(label="1 January 1850, Alba")
+        photo = Photo(pixbuf, True)
+        content = PersonContent(texts, photo)
+        window = Gtk.OffscreenWindow()
+        window.add(content)
+        window.show_all()
+        area = Gdk.Rectangle()
+        area.width, area.height = width, height
+        content.size_allocate(area)
+        natural = texts.get_preferred_width()[1]
+        places = (texts.get_allocation(), photo.get_allocation())
+        window.destroy()
+        return *places, natural
+
+    def test_photo_fills_height(self) -> None:
+        """
+        A photo is as high as the panel, however wide it is.
+        """
+        for size, width in (((100, 200), 100), ((300, 100), 600)):
+            texts, photo, _ = self.allocate(size, 1000, 200)
+            self.assertEqual((photo.width, photo.height), (width, 200))
+            self.assertEqual(photo.x + photo.width, 1000)
+            self.assertLess(texts.x + texts.width, photo.x)
+
+    def test_photo_leaves_texts_free(self) -> None:
+        """
+        A wide photo only gets the width left free by the texts.
+        """
+        texts, photo, natural = self.allocate((300, 100), 500, 200)
+        self.assertEqual(texts.width, natural)
+        self.assertEqual(photo.width, 500 - natural - 12)
+
+    def test_photo_has_least_width(self) -> None:
+        """
+        A photo does not disappear beside long texts.
+        """
+        _, photo, natural = self.allocate((300, 100), 100, 200)
+        self.assertGreater(natural, 100 - 64)
+        self.assertEqual(photo.width, 64)
+
+    def test_photo_of_everyone(self) -> None:
+        """
+        The parents, the partners and the children have their photos.
+        """
+        father = self.person("Father", (BIRTH, 1800, None))
+        partner = self.person("Partner", (DEATH, None, None))
+        child = self.person("Child", (BIRTH, THIS_YEAR - 30, None))
+        other = self.person("Other")
+        self.family(father, None, partner)
+        self.family(partner, None, child, other)
+        pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 30, 20)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "photo.png")
+            pixbuf.savev(path, "png", [], [])
+            with DbTxn("test", self.db) as trans:
+                media = Media()
+                media.set_path(path)
+                media.set_mime_type("image/png")
+                self.db.add_media(media, trans)
+                for handle in (father, partner, child):
+                    ref = MediaRef()
+                    ref.ref = media.handle
+                    person = self.db.get_person_from_handle(handle)
+                    person.add_media_reference(ref)
+                    self.db.commit_person(person, trans)
+            self.history.push(partner)
+            self.view.build_tree()
+        cards = [
+            self.view.parent_cards[0][0],
+            self.view.partner_cards[0],
+            *self.view.child_cards,
+        ]
+        photos = [card.get_child().photo for card in cards]
+        self.assertIsNone(photos.pop())
+        # probably dead, dead without a date, alive
+        self.assertEqual([photo.alive for photo in photos], [False, False, True])
+
+    def test_ribbon_of_dead(self) -> None:
+        """
+        A black ribbon crosses the corner of the photo of a dead person.
+        """
+        pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 80, 80)
+        pixbuf.fill(0xFFFFFFFF)
+        for alive, ribbon in ((True, 255), (False, 0)):
+            photo = Photo(pixbuf, alive)
+            photo.show()
+            area = Gdk.Rectangle()
+            area.width = area.height = 80
+            photo.size_allocate(area)
+            surface = cairo.ImageSurface(cairo.FORMAT_RGB24, 80, 80)
+            photo.cb_draw(photo, cairo.Context(surface))
+            surface.flush()
+            data, stride = surface.get_data(), surface.get_stride()
+            # the corner, the middle of the ribbon, and the middle of the photo
+            colors = [data[pos * stride + pos * 4] for pos in (2, 10, 40)]
+            self.assertEqual(colors, [255, ribbon, 255])
+
+    def test_load_photo(self) -> None:
+        """
+        Large photos are reduced, and only the selected part is used.
+        """
+        pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 1000, 2000)
+        pixbuf.fill(0)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "photo.png")
+            pixbuf.savev(path, "png", [], [])
+            for rectangle, size in (
+                (None, (300, 600)),
+                ((20, 50, 70, 75), (500, 500)),
+                ((70, 75, 20, 50), (500, 500)),
+                ((10, 10, 10, 10), (300, 600)),
+            ):
+                photo = load_photo(path, rectangle)
+                self.assertEqual((photo.get_width(), photo.get_height()), size)
 
     def test_other_parent_of_half_sibling(self) -> None:
         """
@@ -431,7 +694,7 @@ class TestCoupleView(unittest.TestCase):
             """
             Return whether the name on a card is bold.
             """
-            name = self.widgets(self.widgets(card)[0])[0]
+            name = self.widgets(card.get_child().texts)[0]
             return "<b>" in self.widgets(name)[0].get_child().get_label()
 
         self.assertEqual(
@@ -489,7 +752,7 @@ class TestCoupleView(unittest.TestCase):
             (self.person("Q"), []),
         ):
             card = self.view._build_card(person, None)
-            name = self.widgets(self.widgets(card)[0])[0]
+            name = self.widgets(card.get_child().texts)[0]
             # between the ID and the edit button
             squares = self.widgets(name)[2:-1]
             self.assertEqual([box.get_tooltip_text() for box in squares], expected)
@@ -546,7 +809,7 @@ class TestCoupleView(unittest.TestCase):
         self.assertEqual(self.names(self.view.parent_cards[0]), ["F1", "M1"])
         self.buttons(self.view.canvas)[1].clicked()
         self.assertEqual(self.names(self.view.parent_cards[0]), ["F2", "M2"])
-        self.assertEqual(self.names(self.view.partner_cards), ["C", "Unknown"])
+        self.assertEqual(self.names(self.view.partner_cards), ["C", ""])
 
     def test_selecting_parent_shows_their_family(self) -> None:
         """
@@ -568,7 +831,7 @@ class TestCoupleView(unittest.TestCase):
         button: int = 1,
     ) -> bool:
         """Press a button on the name (0) or ID (1) of a parent or child."""
-        name = self.widgets(self.widgets(card)[0])[0]
+        name = self.widgets(card.get_child().texts)[0]
         event = Gdk.Event.new(kind)
         event.button.button = button
         return self.widgets(name)[index].emit("button-press-event", event)
@@ -900,7 +1163,23 @@ class TestCoupleView(unittest.TestCase):
         A woman without a family is on the side of the wife.
         """
         self.view.goto_handle(self.person("W", gender=Person.FEMALE))
-        self.assertEqual(self.names(self.view.partner_cards), ["Unknown", "W"])
+        self.assertEqual(self.names(self.view.partner_cards), ["", "W"])
+
+    def test_partner_is_only_unknown_in_family(self) -> None:
+        """
+        Nothing is unknown about a partner who may not exist.
+        """
+        person = self.person("P")
+        self.view.goto_handle(person)
+        self.assertEqual(self.names(self.view.partner_cards), ["P", ""])
+        self.assertEqual(self.names(self.view.parent_cards[0]), ["Unknown"] * 2)
+        self.assertEqual(self.view.parent_cards[1], [])
+        self.assertEqual(len(self.buttons(self.view.canvas, "Add Partner")), 1)
+
+        self.family(person, None, self.person("C"))
+        self.view.build_tree()
+        self.assertEqual(self.names(self.view.partner_cards), ["P", "Unknown"])
+        self.assertEqual(self.names(self.view.parent_cards[1]), ["Unknown"] * 2)
 
     def test_no_person(self) -> None:
         """
@@ -919,7 +1198,7 @@ class TestCoupleView(unittest.TestCase):
         with DbTxn("test", self.db) as trans:
             self.db.remove_family_relationships(family, trans)
         self.view.cb_data_changed()
-        self.assertEqual(self.names(self.view.partner_cards), ["F", "Unknown"])
+        self.assertEqual(self.names(self.view.partner_cards), ["F", ""])
 
 
 if __name__ == "__main__":
