@@ -28,6 +28,7 @@ Person Tree View
 # GTK modules
 #
 # -------------------------------------------------------------------------
+from gi.repository import GLib
 from gi.repository import Gtk
 
 # -------------------------------------------------------------------------
@@ -110,6 +111,51 @@ class PersonTreeView(BasePersonView):
       </section>
     """
     )
+
+    def build_tree(
+        self, force_sidebar: bool = False, preserve_col: bool = True
+    ) -> None:
+        """
+        Build the tree and open the groups if they fit on the screen.
+        """
+        BasePersonView.build_tree(self, force_sidebar, preserve_col)
+        if self.active:
+            self._queue_open_fitting_groups()
+
+    def column_clicked(self, obj: Gtk.TreeViewColumn, data: int) -> None:
+        """
+        Sort the tree, which closes the groups, and open them again if they fit.
+        """
+        BasePersonView.column_clicked(self, obj, data)
+        self._queue_open_fitting_groups()
+
+    def _queue_open_fitting_groups(self) -> None:
+        """
+        Open the groups once GTK has given the list its final size.
+        """
+        GLib.idle_add(self.cb_open_fitting_groups)
+
+    def cb_open_fitting_groups(self) -> bool:
+        """
+        Open all groups if there is only one, or if all rows fit on the screen.
+        """
+        # The view may have been left or the database closed in the meantime.
+        if self.active and self.dbstate.is_open() and self.list.get_model():
+            groups = self.model.iter_n_children(None)
+            if groups == 1 or (
+                groups > 1 and self._rows_fit(groups + self.model.displayed())
+            ):
+                self.list.expand_all()
+        return GLib.SOURCE_REMOVE
+
+    def _rows_fit(self, rows: int) -> bool:
+        """
+        Return True if the given number of rows is visible without scrolling.
+        """
+        row_height = self.list.get_background_area(
+            Gtk.TreePath.new_first(), self.columns[0]
+        ).height
+        return 0 < rows * row_height <= self.list.get_visible_rect().height
 
     def add(self, *obj):
         person = Person()
