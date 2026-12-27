@@ -1,0 +1,66 @@
+# Hungarian translation of the Relatives gramplet addon
+msgid ""
+msgstr ""
+"Language: hu\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=n != 1;\n"
+
+msgid "Age Difference"
+msgstr "Korkülönbség"
+
+msgid "Degree of Relationship"
+msgstr "Rokonsági fok"
+
+msgid "Half-sibling"
+msgstr "Féltestvér"
+
+msgid "Step-sibling"
+msgstr "Mostohatestvér"
+
+msgid "Stepfather"
+msgstr "Mostohaapa"
+
+msgid "Stepmother"
+msgstr "Mostohaanya"
+
+msgid "Step-parent"
+msgstr "Mostohaszülő"
+
+msgctxt "gramplet"
+msgid "Relatives"
+msgstr "Rokonok"
+
+msgid "Uncle"
+msgstr "Nagybácsi"
+
+msgid "Aunt"
+msgstr "Nagynéni"
+
+msgid "Uncle or aunt"
+msgstr "Nagybácsi vagy nagynéni"
+
+msgid "Nephew"
+msgstr "Unokaöcs"
+
+msgid "Niece"
+msgstr "Unokahúg"
+
+msgid "Nephew or niece"
+msgstr "Unokaöcs vagy unokahúg"
+
+msgid "First cousin"
+msgstr "Első unokatestvér"
+
+msgid "Second cousin"
+msgstr "Második unokatestvér"
+
+msgid "Third cousin"
+msgstr "Harmadik unokatestvér"
+
+msgid "Gramplet showing the parents, spouses, children, siblings, cousins, aunts, uncles, nephews and nieces of a person"
+msgstr "Egy személy szüleit, házastársait, gyermekeit, testvéreit, unokatestvéreit, nagynénjeit, nagybátyjait, unokaöccseit és unokahúgait megjelenítő gramplet"
+
+msgid "Double-click a row to make the person active.\nRight-click a row to edit the person.\nAge difference: + is older, - is younger than the active person."
+msgstr "Kattintson duplán egy sorra a személy aktívvá tételéhez.\nKattintson jobb gombbal egy sorra a személy szerkesztéséhez.\nKorkülönbség: + idősebb, - fiatalabb az aktív személynél."
