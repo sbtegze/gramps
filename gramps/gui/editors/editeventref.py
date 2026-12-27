@@ -54,7 +54,7 @@ from ..widgets import (
 )
 from .editreference import RefTab, EditReference
 
-from .objectentries import PlaceEntry
+from .objectentries import EventPlaceEntry
 
 from gramps.gen.const import URL_MANUAL_SECT2
 
@@ -168,7 +168,7 @@ class EditEventRef(EditReference):
             self.db.readonly,
         )
 
-        self.place_field = PlaceEntry(
+        self.place_field = EventPlaceEntry(
             self.dbstate,
             self.uistate,
             self.track,

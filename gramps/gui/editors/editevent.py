@@ -45,7 +45,7 @@ from gramps.gen.lib import Event, NoteType
 from gramps.gen.db import DbTxn
 from ..display import display_help
 from .editprimary import EditPrimary
-from .objectentries import PlaceEntry
+from .objectentries import EventPlaceEntry
 from ..glade import Glade
 from ..dialog import ErrorDialog
 from .displaytabs import (
@@ -149,7 +149,7 @@ class EditEvent(EditPrimary):
     def _setup_fields(self):
         # place, select_place, add_del_place
 
-        self.place_field = PlaceEntry(
+        self.place_field = EventPlaceEntry(
             self.dbstate,
             self.uistate,
             self.track,

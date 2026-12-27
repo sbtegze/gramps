@@ -1798,6 +1798,18 @@ class GrampsPreferences(ConfigureDialog):
         )
 
         row += 1
+        self.add_checkbox(
+            grid,
+            _("Simple event place entry"),
+            row,
+            "behavior.simple-event-place",
+            tooltip=_(
+                "Type the beginning of an existing place when the place of an "
+                "event is empty. Press Tab to accept the suggested place."
+            ),
+        )
+
+        row += 1
         label = self.add_text(
             grid,
             _("* Requires Restart"),
