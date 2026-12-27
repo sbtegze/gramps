@@ -24,6 +24,7 @@
 #
 # -------------------------------------------------------------------------
 from gi.repository import Gdk
+from gi.repository import GLib
 from gi.repository import Gtk
 
 # -------------------------------------------------------------------------
@@ -35,6 +36,7 @@ from gramps.gen.const import GRAMPS_LOCALE as glocale
 
 _ = glocale.translation.sgettext
 from ..views.treemodels import PeopleBaseModel, PersonTreeModel
+from ..utils import expand_fitting_groups
 from .baseselector import BaseSelector
 from gramps.gen.const import URL_MANUAL_SECT1
 
@@ -93,6 +95,22 @@ class SelectPerson(BaseSelector):
         """
         self.setup_configs("interface.person-sel", 600, 450)
         self.tree.connect("key-press-event", self._key_press)
+
+    def build_tree(self) -> None:
+        """
+        Build the tree and open the groups if they fit on the screen.
+        """
+        BaseSelector.build_tree(self)
+        # GTK has to give the list its final size first
+        GLib.idle_add(self.cb_open_fitting_groups)
+
+    def cb_open_fitting_groups(self) -> bool:
+        """
+        Open the groups if they fit, unless the selector was closed meanwhile.
+        """
+        if self.tree and self.model:
+            expand_fitting_groups(self.tree, self.model)
+        return GLib.SOURCE_REMOVE
 
     def get_window_title(self):
         return _("Select Person")

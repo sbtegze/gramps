@@ -43,6 +43,7 @@ from gramps.gen.lib import Name, Person, Surname
 from gramps.gen.errors import WindowActiveError
 from gramps.gui.editors import EditPerson
 from gramps.gen.utils.db import preset_name
+from gramps.gui.utils import expand_fitting_groups
 
 # -------------------------------------------------------------------------
 #
@@ -141,21 +142,8 @@ class PersonTreeView(BasePersonView):
         """
         # The view may have been left or the database closed in the meantime.
         if self.active and self.dbstate.is_open() and self.list.get_model():
-            groups = self.model.iter_n_children(None)
-            if groups == 1 or (
-                groups > 1 and self._rows_fit(groups + self.model.displayed())
-            ):
-                self.list.expand_all()
+            expand_fitting_groups(self.list, self.model)
         return GLib.SOURCE_REMOVE
-
-    def _rows_fit(self, rows: int) -> bool:
-        """
-        Return True if the given number of rows is visible without scrolling.
-        """
-        row_height = self.list.get_background_area(
-            Gtk.TreePath.new_first(), self.columns[0]
-        ).height
-        return 0 < rows * row_height <= self.list.get_visible_rect().height
 
     def add(self, *obj):
         person = Person()

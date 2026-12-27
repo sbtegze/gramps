@@ -468,6 +468,11 @@ gramps/gui/selectors/baseselector.py
 gramps/gui/selectors/selectorexceptions.py
 gramps/gui/selectors/selectorfactory.py
 #
+# gui/selectors/test
+#
+gramps/gui/selectors/test/__init__.py
+gramps/gui/selectors/test/selectperson_test.py
+#
 # gui.test package
 #
 gramps/gui/test/autocomp_test.py

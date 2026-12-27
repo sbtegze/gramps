@@ -29,6 +29,7 @@ Utility functions that depend on GUI components or for GUI components
 import os
 import sys
 import threading
+from typing import Any
 from urllib.parse import urljoin, quote as urlquote
 
 # gtk is not included here, because this file is currently imported
@@ -970,3 +971,27 @@ def clear_selection_on_leave() -> None:
         return True  # keep the hook
 
     GObject.add_emission_hook(Gtk.Widget, "focus-out-event", cb_focus_out)
+
+
+def expand_fitting_groups(tree: Any, model: Any) -> None:
+    """
+    Open all groups of a tree if there is only one group, or if all rows fit on
+    the screen without scrolling.
+
+    :param tree: The tree, which must have its final size.
+    :type tree: Gtk.TreeView
+    :param model: The model of the tree, with the groups on the first level.
+    :type model: TreeBaseModel
+    """
+    from gi.repository import Gtk
+
+    groups = model.iter_n_children(None)
+    if groups > 1:
+        row_height = tree.get_background_area(
+            Gtk.TreePath.new_first(), tree.get_column(0)
+        ).height
+        height = (groups + model.displayed()) * row_height
+        if not 0 < height <= tree.get_visible_rect().height:
+            return
+    if groups:
+        tree.expand_all()

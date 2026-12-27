@@ -90,12 +90,15 @@ class PersistentTreeView(Gtk.TreeView):
         """
         if self.config_name == "undefined":
             return
+        if any(
+            column.get_visible() and column.get_width() == 0
+            for column in self.get_columns()
+        ):
+            # Don't save the values if the columns were not drawn yet.
+            return
         newsize = self.get_columns_size()
-        if 0 not in newsize:
-            # Don't save the values if one column size is null.
-            config.set(self.config_name, newsize)
-            _LOG.debug("save persistent : %s = %s" % (self.config_name, newsize))
-        return
+        config.set(self.config_name, newsize)
+        _LOG.debug("save persistent : %s = %s" % (self.config_name, newsize))
 
     def get_columns_size(self):
         """
@@ -133,6 +136,9 @@ class PersistentTreeView(Gtk.TreeView):
             _LOG.debug(
                 "restore for the first time : %s = %s" % (self.config_name, size)
             )
+            return
+        if max(size) <= 2:
+            # All columns are minimal: they were saved before being drawn.
             return
         _LOG.debug("restore persistent : %s = %s" % (self.config_name, size))
         context = Gtk.Label().get_pango_context()
