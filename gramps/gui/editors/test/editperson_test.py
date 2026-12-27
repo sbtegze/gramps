@@ -1,0 +1,307 @@
+#
+# Gramps - a GTK+/GNOME based genealogy program
+#
+# This program is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation; either version 2 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program; if not, see <https://www.gnu.org/licenses/>.
+#
+
+"""Unittest for the events automatically added by editperson.py"""
+
+import unittest
+from unittest.mock import MagicMock, patch
+
+from gi.repository import Gtk
+
+from gramps.gen.config import config
+from gramps.gen.db import DbTxn
+from gramps.gen.db.utils import make_database
+from gramps.gen.dbstate import DbState
+from gramps.gen.errors import DatabaseError
+from gramps.gen.lib import (
+    Date,
+    Event,
+    EventRef,
+    EventRoleType,
+    EventType,
+    Family,
+    Person,
+    Surname,
+)
+from gramps.gen.lib.date import Today
+from gramps.gui.editors.editperson import EditPerson
+from gramps.gui.managedwindow import GrampsWindowManager
+
+BIRTH = EventType.BIRTH
+DEATH = EventType.DEATH
+CAUSE = EventType.CAUSE_DEATH
+BURIAL = EventType.BURIAL
+THIS_YEAR = Today().get_year()
+
+
+class TestMissingEvents(unittest.TestCase):
+    def setUp(self):
+        self.set_option(True)
+        self.set_option(True, "behavior.fixed-event-order")
+        self.dbstate = DbState()
+        self.db = make_database("sqlite")
+        self.db.load(":memory:")
+        self.dbstate.change_database(self.db)
+        self.uistate = MagicMock(window=Gtk.Window())
+        self.uistate.gwm = GrampsWindowManager(MagicMock())
+
+    def set_option(self, value, key="behavior.add-missing-events"):
+        """Set the preference, restoring its original value after the test."""
+        self.addCleanup(config.set, key, config.get(key))
+        config.set(key, value)
+
+    def tearDown(self):
+        self.db.close()
+
+    @staticmethod
+    def new_person():
+        """Return a person as created by the 'Add a new person' action."""
+        person = Person()
+        # the editor requires a surname
+        person.get_primary_name().add_surname(Surname())
+        person.get_primary_name().set_primary_surname(0)
+        return person
+
+    def make_person(self, *events, role=EventRoleType.PRIMARY):
+        """Store a person having (type, year) events."""
+        person = self.new_person()
+        person.set_gender(Person.MALE)
+        with DbTxn("test", self.db) as trans:
+            for etype, year in events:
+                event = Event()
+                event.set_type(etype)
+                if year:
+                    event.set_date_object(Date(year))
+                self.db.add_event(event, trans)
+                ref = EventRef()
+                ref.ref = event.handle
+                ref.set_role(role)
+                person.add_event_ref(ref)
+            self.db.set_birth_death_index(person)
+            self.db.add_person(person, trans)
+        return person.handle
+
+    def open(self, person=None):
+        if person is None:
+            person = self.new_person()
+        return EditPerson(self.dbstate, self.uistate, [], person)
+
+    def types(self, person):
+        return [
+            int(self.db.get_event_from_handle(ref.ref).get_type())
+            for ref in person.get_event_ref_list()
+        ]
+
+    def open_stored(self, handle):
+        """Open a stored person, cancel, and return the stored event types."""
+        editor = self.open(self.db.get_person_from_handle(handle))
+        self.assertFalse(editor.data_has_changed())
+        editor.close()
+        return self.types(self.db.get_person_from_handle(handle))
+
+    def test_no_evidence_is_alive(self):
+        self.assertEqual(self.open_stored(self.make_person()), [BIRTH])
+
+    def test_within_age_limit(self):
+        handle = self.make_person((BIRTH, THIS_YEAR - 100))
+        self.assertEqual(self.open_stored(handle), [BIRTH])
+
+    def test_beyond_age_limit(self):
+        handle = self.make_person((BIRTH, THIS_YEAR - 120))
+        self.assertEqual(self.open_stored(handle), [BIRTH, DEATH, CAUSE, BURIAL])
+        person = self.db.get_person_from_handle(handle)
+        self.assertEqual((person.birth_ref_index, person.death_ref_index), (0, 1))
+
+    def test_known_dead_within_age_limit(self):
+        handle = self.make_person((BIRTH, THIS_YEAR - 60), (DEATH, THIS_YEAR - 10))
+        self.assertEqual(self.open_stored(handle), [BIRTH, DEATH, CAUSE, BURIAL])
+
+    def test_undated_death(self):
+        handle = self.make_person((DEATH, None))
+        self.assertEqual(self.open_stored(handle), [BIRTH, DEATH, CAUSE, BURIAL])
+
+    def test_events_are_added_in_order(self):
+        handle = self.make_person((BURIAL, 1850), (DEATH, 1850))
+        self.assertEqual(self.open_stored(handle), [BIRTH, DEATH, CAUSE, BURIAL])
+
+    def test_reopen_adds_nothing(self):
+        handle = self.make_person((BIRTH, 1800))
+        self.open_stored(handle)
+        before = self.db.get_person_from_handle(handle).serialize()
+        count = self.db.get_number_of_events()
+        self.open_stored(handle)
+        self.assertEqual(self.db.get_person_from_handle(handle).serialize(), before)
+        self.assertEqual(self.db.get_number_of_events(), count)
+
+    def test_witness_role_does_not_count(self):
+        handle = self.make_person((BIRTH, 1800), role=EventRoleType.WITNESS)
+        self.assertEqual(self.open_stored(handle).count(BIRTH), 2)
+
+    def test_order_alone_is_no_change(self):
+        """Events are shown in order without asking to save."""
+        self.set_option(False)
+        handle = self.make_person((BURIAL, None), (CAUSE, None), (DEATH, None))
+        editor = self.open(self.db.get_person_from_handle(handle))
+        self.assertEqual(self.types(editor.obj), [DEATH, CAUSE, BURIAL])
+        self.assertFalse(editor.data_has_changed())
+        editor.close()
+
+    def test_order_cannot_be_changed(self):
+        self.set_option(False)
+        handle = self.make_person((DEATH, None), (CAUSE, None), (BURIAL, None))
+        editor = self.open(self.db.get_person_from_handle(handle))
+        tab = editor.event_list
+        cause = editor.obj.get_event_ref_list()[1]
+        for move in (tab.up_button_clicked, tab.down_button_clicked):
+            tab._select_event(cause.ref)
+            move(None)
+            self.assertEqual(self.types(editor.obj), [DEATH, CAUSE, BURIAL])
+            self.assertEqual(tab.get_selected()[1].ref, cause.ref)
+        tab._move((0, 1), (0, 0), cause)  # drag and drop
+        tab.rebuild()
+        self.assertEqual(self.types(editor.obj), [DEATH, CAUSE, BURIAL])
+        self.assertFalse(any(col.get_clickable() for col in tab.columns))
+        editor._do_close()
+
+    def test_fixed_order_disabled(self):
+        self.set_option(False)
+        self.set_option(False, "behavior.fixed-event-order")
+        handle = self.make_person((BURIAL, 1850), (DEATH, 1840), (CAUSE, None))
+        editor = self.open(self.db.get_person_from_handle(handle))
+        tab = editor.event_list
+        self.assertEqual(self.types(editor.obj), [BURIAL, DEATH, CAUSE])
+        self.assertFalse(editor.data_has_changed())
+        self.assertTrue(all(col.get_clickable() for col in tab.columns))
+        tab.selection.select_path((0, 2))
+        tab.up_button_clicked(None)
+        self.assertEqual(self.types(editor.obj), [BURIAL, CAUSE, DEATH])
+        self.assertEqual(tab.get_selected()[1], editor.obj.get_event_ref_list()[1])
+        self.assertTrue(editor.data_has_changed())
+        editor._do_close()
+
+    def test_missing_events_without_fixed_order(self):
+        self.set_option(False, "behavior.fixed-event-order")
+        handle = self.make_person((BURIAL, 1850), (DEATH, 1840))
+        self.assertEqual(self.open_stored(handle), [BIRTH, BURIAL, DEATH, CAUSE])
+
+    def test_family_events_stay_in_their_group(self):
+        self.set_option(False)
+        handle = self.make_person((DEATH, 1900), (BIRTH, 1800))
+        with DbTxn("test", self.db) as trans:
+            event = Event()
+            event.set_type(EventType.MARRIAGE)
+            self.db.add_event(event, trans)
+            ref = EventRef()
+            ref.ref = event.handle
+            ref.set_role(EventRoleType.FAMILY)
+            family = Family()
+            family.set_father_handle(handle)
+            family.add_event_ref(ref)
+            self.db.add_family(family, trans)
+            person = self.db.get_person_from_handle(handle)
+            person.add_family_handle(family.handle)
+            self.db.commit_person(person, trans)
+        editor = self.open(self.db.get_person_from_handle(handle))
+        groups = [
+            [
+                int(self.db.get_event_from_handle(row[8][1].ref).get_type())
+                for row in group.iterchildren()
+            ]
+            for group in editor.event_list.model
+        ]
+        self.assertEqual(groups, [[BIRTH, DEATH], [EventType.MARRIAGE]])
+        editor._do_close()
+
+    def test_date_change_moves_event(self):
+        self.set_option(False)
+        occupation = EventType.OCCUPATION
+        handle = self.make_person((occupation, 1820), (EventType.CENSUS, 1830))
+        editor = self.open(self.db.get_person_from_handle(handle))
+        ref = editor.obj.get_event_ref_list()[0]
+        editor.event_list._select_event(ref.ref)
+        event = self.db.get_event_from_handle(ref.ref)
+        event.set_date_object(Date(1840))
+        with DbTxn("test", self.db) as trans:
+            self.db.commit_event(event, trans)
+        self.assertEqual(self.types(editor.obj), [EventType.CENSUS, occupation])
+        self.assertEqual(editor.event_list.get_selected()[1].ref, ref.ref)
+        editor._do_close()
+
+    def test_undo(self):
+        handle = self.make_person((BIRTH, 1800))
+        self.open_stored(handle)
+        self.db.undo()
+        person = self.db.get_person_from_handle(handle)
+        self.assertEqual(self.types(person), [BIRTH])
+        self.assertEqual(self.db.get_number_of_events(), 1)
+
+    def test_readonly(self):
+        handle = self.make_person()
+        self.db.readonly = True
+        self.assertEqual(self.open_stored(handle), [])
+
+    def test_option_disabled(self):
+        self.set_option(False)
+        handle = self.make_person((BIRTH, 1800))
+        self.assertEqual(self.open_stored(handle), [BIRTH])
+        editor = self.open()
+        self.assertEqual(self.types(editor.obj), [])
+        self.assertTrue(editor.object_is_empty())
+        editor.close()
+        self.assertEqual(self.db.get_number_of_events(), 1)
+
+    def test_ancestor_loop_still_opens(self):
+        handle = self.make_person()
+        with patch(
+            "gramps.gui.editors.editperson.probably_alive",
+            side_effect=DatabaseError("loop"),
+        ):
+            self.assertEqual(self.open_stored(handle), [BIRTH])
+
+    def test_new_person_cancelled(self):
+        editor = self.open()
+        self.assertEqual(self.types(editor.obj), [BIRTH])
+        self.assertTrue(editor.object_is_empty())
+        self.assertFalse(editor.data_has_changed())
+        editor.close()
+        self.assertEqual(self.db.get_number_of_events(), 0)
+        self.assertEqual(self.db.get_number_of_people(), 0)
+
+    def test_new_person_with_edited_event(self):
+        """A filled in birth must trigger the save question."""
+        editor = self.open()
+        event = self.db.get_event_from_handle(editor.obj.get_event_ref_list()[0].ref)
+        event.set_date_object(Date(1900))
+        with DbTxn("test", self.db) as trans:
+            self.db.commit_event(event, trans)
+        self.assertTrue(editor.data_has_changed())
+        editor._do_close()
+        self.assertEqual(self.db.get_number_of_events(), 0)
+
+    def test_new_person_saved(self):
+        editor = self.open()
+        editor.obj.get_primary_name().set_first_name("Anna")
+        editor.obj.set_gender(Person.FEMALE)
+        editor.save()
+        (person,) = self.db.iter_people()
+        self.assertEqual(self.types(person), [BIRTH])
+        self.assertEqual(person.birth_ref_index, 0)
+        self.assertEqual(self.db.get_number_of_events(), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

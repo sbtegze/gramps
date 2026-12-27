@@ -53,12 +53,14 @@ _ = glocale.translation.sgettext
 from gramps.gen.utils.file import media_path_full
 from gramps.gen.utils.thumbnails import get_thumbnail_image
 from ..utils import is_right_click, open_file_with_default_application
+from gramps.gen.utils.alive import probably_alive
 from gramps.gen.utils.db import get_birth_or_fallback, get_death_or_fallback
-from gramps.gen.lib import NoteType, Person, Surname
+from gramps.gen.utils.eventsort import sort_event_refs
+from gramps.gen.lib import Event, EventRef, EventType, NoteType, Person, Surname
 from gramps.gen.db import DbTxn
 from .. import widgets
 from gramps.gen.display.name import displayer as name_displayer
-from gramps.gen.errors import WindowActiveError
+from gramps.gen.errors import DatabaseError, WindowActiveError
 from ..glade import Glade
 from ..ddtargets import DdTargets
 from ..widgets.menuitem import add_menuitem
@@ -167,7 +169,98 @@ class EditPerson(EditPrimary):
         # the editor requires a surname
         person.primary_name.add_surname(Surname())
         person.primary_name.set_primary_surname(0)
+        # untouched automatically added events do not count as user data
+        for handle, blank in self.auto_events.items():
+            event = self.db.get_event_from_handle(handle)
+            if event and event.serialize() == blank:
+                self._add_event_ref(person, event)
+        self.db.set_birth_death_index(person)
         return person
+
+    @staticmethod
+    def _add_event_ref(person, event):
+        """
+        Reference the event from the person, with a birth coming first.
+        """
+        ref = EventRef()
+        ref.set_reference_handle(event.get_handle())
+        event_refs = person.get_event_ref_list()
+        if event.get_type() == EventType.BIRTH:
+            event_refs.insert(0, ref)
+        else:
+            event_refs.append(ref)
+
+    def _add_missing_events(self):
+        """
+        Make sure the person has a birth event and, unless probably alive,
+        death, cause of death and burial events.
+
+        For an existing person the result is saved immediately. For a new
+        person the events are removed again if the editor is cancelled.
+        """
+        present = set()
+        for ref in self.obj.get_primary_event_ref_list():
+            event = self.db.get_event_from_handle(ref.ref)
+            if event:
+                present.add(int(event.get_type()))
+
+        wanted = [EventType.BIRTH]
+        death_types = [EventType.DEATH, EventType.CAUSE_DEATH, EventType.BURIAL]
+        try:
+            # without any date probably_alive ignores an existing death event
+            alive = present.isdisjoint(death_types) and probably_alive(
+                self.obj, self.db
+            )
+        except DatabaseError:
+            # loop in the tree; the editor must still open so it can be fixed
+            alive = True
+        if not alive:
+            wanted += death_types
+
+        missing = [etype for etype in wanted if etype not in present]
+        if not missing:
+            return
+
+        with DbTxn(_("Add Event"), self.db) as trans:
+            for etype in missing:
+                event = Event()
+                event.set_type(etype)
+                self.db.add_event(event, trans)
+                self._add_event_ref(self.obj, event)
+                if self.added:
+                    event = self.db.get_event_from_handle(event.get_handle())
+                    self.auto_events[event.get_handle()] = event.serialize()
+            self._sort_events(self.obj)
+            if not self.added:
+                self.db.commit_person(self.obj, trans)
+        if not self.added:
+            self.original = self.get_from_handle(self.obj.handle)
+
+    def _sort_events(self, person):
+        """
+        Put the events of the person in their fixed order, if that is enabled.
+        """
+        if config.get("behavior.fixed-event-order"):
+            sort_event_refs(self.db, person.get_event_ref_list())
+        self.db.set_birth_death_index(person)
+
+    def _do_close(self, *obj):
+        """
+        Close the editor, removing the automatically added events of a new
+        person that was not saved.
+        """
+        db = self.db
+        EditPrimary._do_close(self, *obj)
+        if not self.auto_events or not db.is_open():
+            return
+        if db.has_person_handle(self.obj.get_handle()):
+            return
+        with DbTxn(_("Delete Event"), db) as trans:
+            for handle in self.auto_events:
+                if db.has_event_handle(handle) and not any(
+                    db.find_backlink_handles(handle)
+                ):
+                    db.remove_event(handle, trans)
 
     def get_menu_title(self):
         if self.obj and self.obj.get_handle():
@@ -202,6 +295,17 @@ class EditPerson(EditPrimary):
         self.added = self.obj.handle is None
         if self.added:
             self.obj.handle = create_id()
+
+        self.auto_events = {}
+        if config.get("behavior.add-missing-events") and not self.db.readonly:
+            self._add_missing_events()
+
+        # Sort the original too, as the fixed order alone is not a change made
+        # by the user.
+        if config.get("behavior.fixed-event-order"):
+            self._sort_events(self.obj)
+            if self.original:
+                self._sort_events(self.original)
 
         self.top = Glade()
 

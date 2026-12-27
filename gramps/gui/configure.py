@@ -1772,6 +1772,32 @@ class GrampsPreferences(ConfigureDialog):
         )
 
         row += 1
+        self.add_checkbox(
+            grid,
+            _("Add missing life events when opening the person editor"),
+            row,
+            "behavior.add-missing-events",
+            tooltip=_(
+                "Add a birth event if there is none. Unless the person is "
+                "probably alive, also add missing death, cause of death and "
+                "burial events."
+            ),
+        )
+
+        row += 1
+        self.add_checkbox(
+            grid,
+            _("Keep personal events in a fixed order in the person editor"),
+            row,
+            "behavior.fixed-event-order",
+            tooltip=_(
+                "Order the events by date. Events without a date follow the "
+                "order birth, baptism, marriage, other events, death, cause "
+                "of death, burial."
+            ),
+        )
+
+        row += 1
         label = self.add_text(
             grid,
             _("* Requires Restart"),

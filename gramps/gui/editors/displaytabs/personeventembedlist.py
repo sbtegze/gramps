@@ -36,9 +36,11 @@ from gramps.gen.const import GRAMPS_LOCALE as glocale
 _ = glocale.translation.gettext
 from gramps.gen.lib import EventRoleType, EventType
 from gramps.gen.display.name import displayer as name_displayer
+from gramps.gen.config import config
 from .eventembedlist import EventEmbedList
 from .eventrefmodel import EventRefModel
 from gramps.gen.errors import WindowActiveError
+from gramps.gen.utils.eventsort import sort_event_refs
 
 
 # -------------------------------------------------------------------------
@@ -72,12 +74,15 @@ class PersonEventEmbedList(EventEmbedList):
         **kwargs,
     ):
         self.dbstate = dbstate
+        self.fixed_order = config.get("behavior.fixed-event-order")
         EventEmbedList.__init__(
             self, dbstate, uistate, track, obj, config_key, build_model, **kwargs
         )
 
     def get_data(self):
         if not self._data or self.changed:
+            if self.fixed_order:
+                sort_event_refs(self.dbstate.db, self.obj.get_event_ref_list())
             self._data = [self.obj.get_event_ref_list()]
             self._groups = [(self.obj.get_handle(), self._WORKNAME, "")]
             # own family events
@@ -106,6 +111,64 @@ class PersonEventEmbedList(EventEmbedList):
             self.changed = False
 
         return self._data
+
+    def build_columns(self):
+        """
+        Do not sort by column if the order of the events is fixed.
+        """
+        EventEmbedList.build_columns(self)
+        if not self.fixed_order:
+            return
+        for column in self.columns:
+            column.set_sort_column_id(-1)
+            column.set_clickable(False)
+
+    def rebuild(self):
+        """
+        Keep the same event selected, as sorting can change its position.
+        """
+        selected = self.get_selected()
+        EventEmbedList.rebuild(self)
+        if selected and selected[0] == self._WORKGROUP and selected[1]:
+            self._select_event(selected[1].ref)
+
+    def _select_event(self, handle):
+        """
+        Select the personal event with the given handle, wherever the fixed
+        order has put it.
+        """
+        if not self.fixed_order:
+            return
+        self.selection.unselect_all()
+        for index, ref in enumerate(self.get_data()[self._WORKGROUP]):
+            if ref.ref == handle:
+                path = (self._WORKGROUP, index)
+                self.selection.select_path(path)
+                GLib.idle_add(self.tree.scroll_to_cell, path)
+                break
+
+    def object_added(self, reference, primary):
+        """
+        Show the new event at its place in the list.
+        """
+        EventEmbedList.object_added(self, reference, primary)
+        self._select_event(primary.handle)
+
+    def _move_up(self, row_from, obj, selmethod=None):
+        """
+        With a fixed order the event can go back to where it was.
+        """
+        EventEmbedList._move_up(self, row_from, obj, selmethod)
+        if row_from[0] == self._WORKGROUP:
+            self._select_event(obj.ref)
+
+    def _move_down(self, row_from, obj, selmethod=None):
+        """
+        With a fixed order the event can go back to where it was.
+        """
+        EventEmbedList._move_down(self, row_from, obj, selmethod)
+        if row_from[0] == self._WORKGROUP:
+            self._select_event(obj.ref)
 
     def default_role(self):
         return EventRoleType(EventRoleType.PRIMARY)

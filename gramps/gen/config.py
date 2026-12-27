@@ -148,6 +148,7 @@ def emit(key):
 
 CONFIGMAN = ConfigManager(INIFILE, "plugins")
 
+register("behavior.add-missing-events", True)
 register("behavior.addmedia-image-dir", "")
 register("behavior.addmedia-relative-path", False)
 register("behavior.autoload", False)
@@ -160,6 +161,7 @@ register("behavior.do-not-show-previously-seen-addon-updates", True)
 register("behavior.date-about-range", 50)
 register("behavior.date-after-range", 50)
 register("behavior.date-before-range", 50)
+register("behavior.fixed-event-order", True)
 register("behavior.generation-depth", 15)
 register("behavior.max-age-prob-alive", 110)
 register("behavior.max-gen-estimate", 4)
