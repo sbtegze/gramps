@@ -20,7 +20,14 @@
 
 # -------------------------------------------------------------------------
 #
-# python
+# Standard Python modules
+#
+# -------------------------------------------------------------------------
+from collections.abc import Callable
+
+# -------------------------------------------------------------------------
+#
+# GTK/Gnome modules
 #
 # -------------------------------------------------------------------------
 from gi.repository import GObject
@@ -34,12 +41,13 @@ from gi.repository import GLib
 from gramps.gen.const import GRAMPS_LOCALE as glocale
 
 _ = glocale.translation.gettext
-from gramps.gen.lib import EventRoleType, EventType
+from gramps.gen.lib import Event, EventRef, EventRoleType, EventType
 from gramps.gen.display.name import displayer as name_displayer
 from gramps.gen.config import config
 from .eventembedlist import EventEmbedList
 from .eventrefmodel import EventRefModel
 from gramps.gen.errors import WindowActiveError
+from gramps.gen.types import EventHandle
 from gramps.gen.utils.eventsort import sort_event_refs
 
 
@@ -112,7 +120,7 @@ class PersonEventEmbedList(EventEmbedList):
 
         return self._data
 
-    def build_columns(self):
+    def build_columns(self) -> None:
         """
         Do not sort by column if the order of the events is fixed.
         """
@@ -123,7 +131,7 @@ class PersonEventEmbedList(EventEmbedList):
             column.set_sort_column_id(-1)
             column.set_clickable(False)
 
-    def rebuild(self):
+    def rebuild(self) -> None:
         """
         Keep the same event selected, as sorting can change its position.
         """
@@ -132,7 +140,7 @@ class PersonEventEmbedList(EventEmbedList):
         if selected and selected[0] == self._WORKGROUP and selected[1]:
             self._select_event(selected[1].ref)
 
-    def _select_event(self, handle):
+    def _select_event(self, handle: EventHandle) -> None:
         """
         Select the personal event with the given handle, wherever the fixed
         order has put it.
@@ -147,14 +155,19 @@ class PersonEventEmbedList(EventEmbedList):
                 GLib.idle_add(self.tree.scroll_to_cell, path)
                 break
 
-    def object_added(self, reference, primary):
+    def object_added(self, reference: EventRef, primary: Event) -> None:
         """
         Show the new event at its place in the list.
         """
         EventEmbedList.object_added(self, reference, primary)
         self._select_event(primary.handle)
 
-    def _move_up(self, row_from, obj, selmethod=None):
+    def _move_up(
+        self,
+        row_from: tuple[int, int],
+        obj: EventRef,
+        selmethod: Callable | None = None,
+    ) -> None:
         """
         With a fixed order the event can go back to where it was.
         """
@@ -162,7 +175,12 @@ class PersonEventEmbedList(EventEmbedList):
         if row_from[0] == self._WORKGROUP:
             self._select_event(obj.ref)
 
-    def _move_down(self, row_from, obj, selmethod=None):
+    def _move_down(
+        self,
+        row_from: tuple[int, int],
+        obj: EventRef,
+        selmethod: Callable | None = None,
+    ) -> None:
         """
         With a fixed order the event can go back to where it was.
         """

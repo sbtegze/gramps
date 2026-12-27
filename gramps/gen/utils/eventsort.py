@@ -1,6 +1,8 @@
 #
 # Gramps - a GTK+/GNOME based genealogy program
 #
+# Copyright (C) 2026  sbtegze
+#
 # This program is free software; you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation; either version 2 of the License, or
@@ -25,6 +27,9 @@ Fixed ordering of the events in a person's life.
 # Gramps modules
 #
 # -------------------------------------------------------------------------
+from ..db.base import DbReadBase
+from ..lib.event import Event
+from ..lib.eventref import EventRef
 from ..lib.eventtype import EventType
 
 # -------------------------------------------------------------------------
@@ -55,7 +60,7 @@ _RANKS = {
 }
 
 
-def _get_rank(event_ref, event):
+def _get_rank(event_ref: EventRef, event: Event) -> int:
     """
     Return the position of an event in the default order.
     """
@@ -65,7 +70,7 @@ def _get_rank(event_ref, event):
     return _RANKS.get(int(event.get_type()), _OTHER)
 
 
-def _get_sort_value(rank, event):
+def _get_sort_value(rank: int, event: Event) -> int:
     """
     Return the sort value of the date of an event, 0 if there is no date.
     """
@@ -80,7 +85,7 @@ def _get_sort_value(rank, event):
     return value
 
 
-def sort_event_refs(db, event_refs):
+def sort_event_refs(db: DbReadBase, event_refs: list[EventRef]) -> None:
     """
     Sort the list of event references of a person in place.
 

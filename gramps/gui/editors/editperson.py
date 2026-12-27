@@ -32,6 +32,7 @@ to edit information about a particular Person.
 # -------------------------------------------------------------------------
 from copy import copy
 import pickle
+from typing import Any
 
 # -------------------------------------------------------------------------
 #
@@ -56,6 +57,7 @@ from ..utils import is_right_click, open_file_with_default_application
 from gramps.gen.utils.alive import probably_alive
 from gramps.gen.utils.db import get_birth_or_fallback, get_death_or_fallback
 from gramps.gen.utils.eventsort import sort_event_refs
+from gramps.gen.types import EventHandle
 from gramps.gen.lib import Event, EventRef, EventType, NoteType, Person, Surname
 from gramps.gen.db import DbTxn
 from .. import widgets
@@ -178,7 +180,7 @@ class EditPerson(EditPrimary):
         return person
 
     @staticmethod
-    def _add_event_ref(person, event):
+    def _add_event_ref(person: Person, event: Event) -> None:
         """
         Reference the event from the person, with a birth coming first.
         """
@@ -190,7 +192,7 @@ class EditPerson(EditPrimary):
         else:
             event_refs.append(ref)
 
-    def _add_missing_events(self):
+    def _add_missing_events(self) -> None:
         """
         Make sure the person has a birth event and, unless probably alive,
         death, cause of death and burial events.
@@ -236,7 +238,7 @@ class EditPerson(EditPrimary):
         if not self.added:
             self.original = self.get_from_handle(self.obj.handle)
 
-    def _sort_events(self, person):
+    def _sort_events(self, person: Person) -> None:
         """
         Put the events of the person in their fixed order, if that is enabled.
         """
@@ -244,7 +246,7 @@ class EditPerson(EditPrimary):
             sort_event_refs(self.db, person.get_event_ref_list())
         self.db.set_birth_death_index(person)
 
-    def _do_close(self, *obj):
+    def _do_close(self, *obj: Any) -> None:
         """
         Close the editor, removing the automatically added events of a new
         person that was not saved.
@@ -296,7 +298,7 @@ class EditPerson(EditPrimary):
         if self.added:
             self.obj.handle = create_id()
 
-        self.auto_events = {}
+        self.auto_events: dict[EventHandle, Any] = {}
         if config.get("behavior.add-missing-events") and not self.db.readonly:
             self._add_missing_events()
 
