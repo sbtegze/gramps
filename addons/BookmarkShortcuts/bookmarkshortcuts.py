@@ -1,6 +1,8 @@
 #
 # Gramps - a GTK+/GNOME based genealogy program
 #
+# Copyright (C) 2026  sbtegze
+#
 # This program is free software; you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation; either version 2 of the License, or
@@ -28,6 +30,14 @@ when the addon is loaded, which is before any view is created.
 
 # -------------------------------------------------------------------------
 #
+# Standard Python modules
+#
+# -------------------------------------------------------------------------
+from collections.abc import Callable
+from typing import Any
+
+# -------------------------------------------------------------------------
+#
 # GTK/Gnome modules
 #
 # -------------------------------------------------------------------------
@@ -50,7 +60,7 @@ _ = glocale.translation.sgettext
 SHORTCUTS = range(1, 10)
 
 
-def get_shortcut_label(number):
+def get_shortcut_label(number: int) -> str:
     """
     Return the keyboard shortcut with a number as shown to the user.
     """
@@ -59,7 +69,7 @@ def get_shortcut_label(number):
     )
 
 
-def get_shortcut_accel(number):
+def get_shortcut_accel(number: int) -> str:
     """
     Return the accelerator of the keyboard shortcut with a number.
 
@@ -85,7 +95,7 @@ def get_shortcut_accel(number):
 # Methods of Bookmarks
 #
 # -------------------------------------------------------------------------
-def get_shortcuts(self):
+def get_shortcuts(self: Any) -> dict[str, int]:
     """
     Return the numbers of the keyboard shortcuts by the bookmarked handle.
 
@@ -98,7 +108,7 @@ def get_shortcuts(self):
     return {handle: number for handle, number in shortcuts.items() if handle in handles}
 
 
-def set_shortcuts(self, shortcuts):
+def set_shortcuts(self: Any, shortcuts: dict[str, int]) -> None:
     """
     Store the numbers of the keyboard shortcuts by the bookmarked handle.
     """
@@ -106,14 +116,14 @@ def set_shortcuts(self, shortcuts):
         self.dbstate.db._set_metadata(_get_key(self), shortcuts)
 
 
-def _get_key(self):
+def _get_key(self: Any) -> str:
     """
     Return the name the shortcuts are stored with in the database.
     """
     return "%s_shortcuts" % type(self).__name__
 
 
-def press_shortcut(self, number, active_handle):
+def press_shortcut(self: Any, number: int, active_handle: str) -> None:
     """
     Go to the bookmark with a shortcut. If it is the active object, remove the
     bookmark. If the shortcut is free, give it to the active object.
@@ -130,7 +140,7 @@ def press_shortcut(self, number, active_handle):
         self.add(active_handle, number)
 
 
-def add(self, handle, number=None):
+def add(self: Any, handle: str, number: int | None = None) -> None:
     """
     Bookmark an object, with the first free shortcut by default.
 
@@ -156,12 +166,15 @@ def add(self, handle, number=None):
     self.redraw_and_report_change()
 
 
-def _extend_remove_handles(remove_handles):
+def _extend_remove_handles(remove_handles: Callable) -> Callable:
     """
     Let the other bookmarks keep their shortcuts when some are removed.
     """
 
-    def extended(self, handle_list):
+    def extended(self: Any, handle_list: list[str]) -> None:
+        """
+        Do the same as before, and take care of the shortcuts.
+        """
         shortcuts = self.get_shortcuts()
         remaining = {
             handle: number
@@ -185,7 +198,7 @@ class ShortcutsDialog(bookmarks.BookmarksDialog):
     The dialog to organize bookmarks, with a column for the shortcuts.
     """
 
-    def draw_window(self):
+    def draw_window(self) -> None:
         """Draw the bookmark dialog box."""
         super().draw_window()
         renderer = Gtk.CellRendererText()
@@ -193,23 +206,30 @@ class ShortcutsDialog(bookmarks.BookmarksDialog):
         column.set_resizable(True)
         column.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
         column.set_fixed_width(85)
-        column.set_cell_data_func(renderer, self.show_shortcut)
+        column.set_cell_data_func(renderer, self.cb_show_shortcut)
         self.namelist.insert_column(column, 1)
         self.namelist.restore_column_size()
 
-    def show_shortcut(self, column, renderer, model, the_iter, data=None):
+    def cb_show_shortcut(
+        self,
+        column: Gtk.TreeViewColumn,
+        renderer: Gtk.CellRendererText,
+        model: Gtk.TreeModel,
+        the_iter: Gtk.TreeIter,
+        data: Any = None,
+    ) -> None:
         """Show the shortcut of a bookmark, the handle is in the last column."""
         number = self.bm_class.get_shortcuts().get(model.get_value(the_iter, 2))
         renderer.set_property("text", get_shortcut_label(number) if number else "")
 
-    def edit(self):
+    def edit(self) -> None:
         """Display the bookmark editor."""
         super().edit()
         # this is not done if the window is closed by its title bar
         if self.response == Gtk.ResponseType.DELETE_EVENT and self.modified:
             self.bm_class.redraw_and_report_change()
 
-    def exchange_shortcuts(self, move, obj):
+    def exchange_shortcuts(self, move: Callable[[Any], None], obj: Any) -> None:
         """Exchange the shortcuts of the bookmarks that change places."""
         shortcuts = self.bm_class.get_shortcuts()
         before = list(self.bookmarks.get())
@@ -223,15 +243,15 @@ class ShortcutsDialog(bookmarks.BookmarksDialog):
             self.bm_class.set_shortcuts(new)
             self.namelist.queue_draw()
 
-    def up_clicked(self, obj):
+    def up_clicked(self, obj: Any) -> None:
         """Move the current selection up one row."""
         self.exchange_shortcuts(super().up_clicked, obj)
 
-    def down_clicked(self, obj):
+    def down_clicked(self, obj: Any) -> None:
         """Move the current selection down one row."""
         self.exchange_shortcuts(super().down_clicked, obj)
 
-    def delete_clicked(self, obj):
+    def delete_clicked(self, obj: Any) -> None:
         """Remove the current selection from the list."""
         # the numbers are stored first, because they could still be the default
         self.bm_class.set_shortcuts(self.bm_class.get_shortcuts())
@@ -243,7 +263,7 @@ class ShortcutsDialog(bookmarks.BookmarksDialog):
 # Methods of NavigationView
 #
 # -------------------------------------------------------------------------
-def press_bookmark_shortcut(self, action, value):
+def cb_press_bookmark_shortcut(self: Any, action: Any, value: Any) -> None:
     """
     Go to a bookmark, or add or remove the one of the active object.
     """
@@ -251,19 +271,22 @@ def press_bookmark_shortcut(self, action, value):
     self.bookmarks.press_shortcut(number, self.get_history().present())
 
 
-def _extend_bookmark_actions(bookmark_actions):
+def _extend_bookmark_actions(bookmark_actions: Callable) -> Callable:
     """
     Add the shortcuts to the bookmark actions of a view.
     """
 
-    def extended(self):
+    def extended(self: Any) -> None:
+        """
+        Do the same as before, and take care of the shortcuts.
+        """
         bookmark_actions(self)
         group = ActionGroup(name=self.title + "/BookmarkShortcuts")
         group.add_actions(
             [
                 (
                     "BookShortcut-%d" % number,
-                    self.press_bookmark_shortcut,
+                    self.cb_press_bookmark_shortcut,
                     get_shortcut_accel(number),
                 )
                 for number in SHORTCUTS
@@ -279,11 +302,14 @@ def _extend_bookmark_actions(bookmark_actions):
 # Loading
 #
 # -------------------------------------------------------------------------
-def load_on_reg(dbstate, uistate, plugin):
+def load_on_reg(dbstate: Any, uistate: Any, plugin: Any) -> None:
     """
     Add the shortcuts to the classes of Gramps when the addon is registered.
     """
-    cls = bookmarks.Bookmarks
+    # the types do not allow to extend the classes
+    cls: Any = bookmarks.Bookmarks
+    view: Any = NavigationView
+    module: Any = bookmarks
     if hasattr(cls, "get_shortcuts"):
         # the plugins are registered again
         return
@@ -293,8 +319,6 @@ def load_on_reg(dbstate, uistate, plugin):
     cls.get_shortcut_label = staticmethod(get_shortcut_label)
     cls.add = add
     cls.remove_handles = _extend_remove_handles(cls.remove_handles)
-    bookmarks.BookmarksDialog = ShortcutsDialog
-    NavigationView.press_bookmark_shortcut = press_bookmark_shortcut
-    NavigationView.bookmark_actions = _extend_bookmark_actions(
-        NavigationView.bookmark_actions
-    )
+    module.BookmarksDialog = ShortcutsDialog
+    view.cb_press_bookmark_shortcut = cb_press_bookmark_shortcut
+    view.bookmark_actions = _extend_bookmark_actions(view.bookmark_actions)
