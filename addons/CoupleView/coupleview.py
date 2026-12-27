@@ -1,6 +1,8 @@
 #
 # Gramps - a GTK+/GNOME based genealogy program
 #
+# Copyright (C) 2026  sbtegze
+#
 # This program is free software; you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation; either version 2 of the License, or
@@ -24,12 +26,14 @@ marriage and children below.
 
 # -------------------------------------------------------------------------
 #
-# Python modules
+# Standard Python modules
 #
 # -------------------------------------------------------------------------
+from collections.abc import Callable, Sequence
 from html import escape
 from itertools import islice
 import os
+from typing import Any
 
 # -------------------------------------------------------------------------
 #
@@ -52,25 +56,32 @@ from gramps.gen.const import CUSTOM_FILTERS
 from gramps.gen.const import GRAMPS_LOCALE as glocale
 from gramps.gen.datehandler import get_date
 from gramps.gen.db import DbTxn
+from gramps.gen.db.base import DbReadBase
+from gramps.gen.dbstate import DbState
 from gramps.gen.display.name import displayer as name_displayer
 from gramps.gen.display.place import displayer as place_displayer
 from gramps.gen.errors import DatabaseError, WindowActiveError
 from gramps.gen.lib import (
     ChildRef,
     ChildRefType,
+    Event,
     EventType,
     Family,
     FamilyRelType,
     Name,
     Person,
     Surname,
+    Tag,
 )
 from gramps.gen.lib.date import Today
+from gramps.gen.plug import PluginData
+from gramps.gen.types import FamilyHandle, PersonGrampsID, PersonHandle
 from gramps.gen.utils.alive import probably_alive
 from gramps.gen.utils.db import get_marriage_or_fallback, preset_name
 from gramps.gen.utils.file import media_path_full
 from gramps.gen.utils.symbols import Symbols
 from gramps.gen.utils.thumbnails import get_thumbnail_image
+from gramps.gui.displaystate import DisplayState
 from gramps.gui.editors import EditFamily, EditPerson, FilterEditor
 from gramps.gui.selectors import SelectorFactory
 from gramps.gui.uimanager import ActionGroup
@@ -100,13 +111,25 @@ _EDIT = "gtk-edit"
 _REMOVE = "list-remove"
 _REORDER = "view-sort-ascending"
 
+# icon, tooltip and callback
+_Button = tuple[str, str, Callable[[], None]]
+# father and mother, None for an unknown one
+_Couple = tuple[PersonHandle | None, PersonHandle | None]
+# person, family and parent family to show after a click
+_Selection = tuple[PersonHandle, FamilyHandle | None, FamilyHandle | None]
+
 
 # -------------------------------------------------------------------------
 #
 # Functions collecting the data to show
 #
 # -------------------------------------------------------------------------
-def get_vital_event(db, person, main_type, is_fallback):
+def get_vital_event(
+    db: DbReadBase,
+    person: Person,
+    main_type: int,
+    is_fallback: Callable[[EventType], bool],
+) -> Event | None:
     """
     Return the event telling most about the birth or death of a person.
 
@@ -122,26 +145,28 @@ def get_vital_event(db, person, main_type, is_fallback):
             continue
         dated = bool(get_date(event))
         rank = (dated, dated or bool(event.get_place_handle()), etype == main_type)
-        if best is None or rank > best_rank:
+        if best_rank is None or rank > best_rank:
             best, best_rank = event, rank
     return best
 
 
-def get_birth(db, person):
+def get_birth(db: DbReadBase, person: Person) -> Event | None:
     """
     Return the birth event of a person, or a fallback such as the baptism.
     """
     return get_vital_event(db, person, EventType.BIRTH, EventType.is_birth_fallback)
 
 
-def get_death(db, person):
+def get_death(db: DbReadBase, person: Person) -> Event | None:
     """
     Return the death event of a person, or a fallback such as the burial.
     """
     return get_vital_event(db, person, EventType.DEATH, EventType.is_death_fallback)
 
 
-def get_children(db, family, couple):
+def get_children(
+    db: DbReadBase, family: Family | None, couple: _Couple
+) -> list[tuple[PersonHandle, FamilyHandle, bool]]:
     """
     Return the children of both partners as (handle, family handle, shared)
     tuples, in the order of their birth. Children without a date come last.
@@ -158,8 +183,8 @@ def get_children(db, family, couple):
                 if family_handle not in family_handles:
                     family_handles.append(family_handle)
 
-    parents = {}
-    families = {}
+    parents: dict[PersonHandle, set[PersonHandle | None]] = {}
+    families: dict[PersonHandle, FamilyHandle] = {}
     for family_handle in family_handles:
         current = db.get_family_from_handle(family_handle)
         for ref in current.get_child_ref_list():
@@ -176,7 +201,10 @@ def get_children(db, family, couple):
                 elif relation not in (ChildRefType.NONE, ChildRefType.STEPCHILD):
                     known.add(handle)
 
-    def birth_order(handle):
+    def birth_order(handle: PersonHandle) -> tuple[bool, int]:
+        """
+        Return the key to sort by, with unknown births at the end.
+        """
         birth = get_birth(db, db.get_person_from_handle(handle))
         value = birth.get_date_object().get_sort_value() if birth else 0
         return (not value, value)
@@ -187,7 +215,9 @@ def get_children(db, family, couple):
     ]
 
 
-def get_columns(heights, available, spacing, count):
+def get_columns(
+    heights: list[int], available: int, spacing: int, count: int
+) -> list[int]:
     """
     Return the number of lines in each of the given number of columns.
 
@@ -222,16 +252,19 @@ class ChildColumns(Gtk.Box):
     number and width of the columns only depend on the width available.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
+        """
+        Create a single empty column.
+        """
         Gtk.Box.__init__(self, spacing=2 * _SPACING, homogeneous=True)
-        self.lines = []
-        self.size = None
-        self.layout = None
+        self.lines: list[Gtk.Widget] = []
+        self.size = (0, 0)
+        self.layout: list[int] | None = None
         self.pending = False
-        self.columns = []
+        self.columns: list[Gtk.Box] = []
         self._add_column()
 
-    def _add_column(self):
+    def _add_column(self) -> None:
         """
         Add an empty column.
         """
@@ -240,14 +273,16 @@ class ChildColumns(Gtk.Box):
         self.pack_start(column, True, True, 0)
         column.show()
 
-    def add_line(self, line):
+    def add_line(self, line: Gtk.Widget) -> None:
         """
         Add a child as the last one.
         """
         self.lines.append(line)
         self.columns[0].pack_start(line, False, False, 0)
 
-    def size_changed(self, scroll, allocation):
+    def cb_size_changed(
+        self, scroll: Gtk.ScrolledWindow, allocation: Gdk.Rectangle
+    ) -> None:
         """
         Arrange the children again if the size available has changed.
         """
@@ -257,9 +292,9 @@ class ChildColumns(Gtk.Box):
             if not self.pending:
                 # the widgets cannot be moved while sizes are being allocated
                 self.pending = True
-                GLib.idle_add(self._arrange, priority=GLib.PRIORITY_HIGH_IDLE)
+                GLib.idle_add(self.cb_arrange, priority=GLib.PRIORITY_HIGH_IDLE)
 
-    def _arrange(self):
+    def cb_arrange(self) -> bool:
         """
         Distribute the children among the columns.
         """
@@ -297,62 +332,78 @@ class CoupleView(NavigationView):
     View showing a couple with their parents and children.
     """
 
-    def __init__(self, pdata, dbstate, uistate, nav_group=0):
+    def __init__(
+        self,
+        pdata: PluginData,
+        dbstate: DbState,
+        uistate: DisplayState,
+        nav_group: int = 0,
+    ) -> None:
+        """
+        Create the view, which is built when it is shown.
+        """
         NavigationView.__init__(
             self, _("Couple"), pdata, dbstate, uistate, PersonBookmarks, nav_group
         )
-        dbstate.connect("database-changed", self.change_db)
-        uistate.connect("nameformat-changed", self.data_changed)
-        uistate.connect("placeformat-changed", self.data_changed)
-        uistate.connect("font-changed", self.data_changed)
+        dbstate.connect("database-changed", self.cb_change_db)
+        uistate.connect("nameformat-changed", self.cb_data_changed)
+        uistate.connect("placeformat-changed", self.cb_data_changed)
+        uistate.connect("font-changed", self.cb_data_changed)
 
         self.additional_uis.append(self.additional_ui)
         self.symbols = Symbols()
 
-        self.family_handle = None  # family of the couple shown
-        self.parent_families = {}  # person handle -> parent family chosen
+        # family of the couple shown
+        self.family_handle: FamilyHandle | None = None
+        # the parent family chosen of a person
+        self.parent_families: dict[PersonHandle, FamilyHandle] = {}
         self.shown_handle = None
         self.selection_timer = None  # waiting for a second click
-        self.couple = (None, None)
-        self.person_action = None
-        self.order_action = None
+        self.couple: _Couple = (None, None)
+        self.person_action: ActionGroup | None = None
+        self.order_action: ActionGroup | None = None
 
         # widgets of the persons shown
-        self.partner_cards = []
-        self.parent_cards = []
-        self.child_cards = []
+        self.partner_cards: list[Gtk.Widget] = []
+        self.parent_cards: list[list[Gtk.Widget]] = []
+        self.child_cards: list[Gtk.Widget] = []
 
-    def _connect_db_signals(self):
+    def _connect_db_signals(self) -> None:
         """
         Register the database signals that change what is shown.
         """
         for name in ("person", "family", "event", "place", "tag"):
             for action in ("add", "update", "delete", "rebuild"):
-                self.callman.add_db_signal("%s-%s" % (name, action), self.data_changed)
+                self.callman.add_db_signal(
+                    "%s-%s" % (name, action), self.cb_data_changed
+                )
 
-    def navigation_type(self):
+    def navigation_type(self) -> str:
+        """
+        Return the type of the objects in the history.
+        """
         return "Person"
 
-    def get_stock(self):
+    def get_stock(self) -> str:
         """
         Return the icon of the category.
         """
         return "gramps-relation"
 
-    def get_viewtype_stock(self):
+    def get_viewtype_stock(self) -> str:
         """
         Return the icon of this view in the category.
         """
         return "gramps-family"
 
-    def get_handle_from_gramps_id(self, gid):
+    def get_handle_from_gramps_id(self, gid: PersonGrampsID) -> PersonHandle | None:
         """
         Return the handle of the person with the given Gramps ID.
         """
         person = self.dbstate.db.get_person_from_gramps_id(gid)
         return person.get_handle() if person else None
 
-    def build_widget(self):
+    def build_widget(self) -> Gtk.Widget:
         """
         Build the container of the view.
         """
@@ -540,7 +591,7 @@ class CoupleView(NavigationView):
 """,
     ]
 
-    def define_actions(self):
+    def define_actions(self) -> None:
         """
         Define the actions of the view.
         """
@@ -552,8 +603,8 @@ class CoupleView(NavigationView):
         self.person_action = ActionGroup(name=self.title + "/Person")
         self.person_action.add_actions(
             [
-                ("Edit", self._edit_active, "<PRIMARY>Return"),
-                ("AddSpouse", self._add_active_partner),
+                ("Edit", self.cb_edit_active, "<PRIMARY>Return"),
+                ("AddSpouse", self.cb_add_active_partner),
                 ("AddParents", lambda *obj: self._add_parents(self.get_active())),
                 ("ShareFamily", lambda *obj: self._select_parents(self.get_active())),
             ]
@@ -561,10 +612,10 @@ class CoupleView(NavigationView):
         self._add_action_group(self.order_action)
         self._add_action_group(self.person_action)
         self._set_sensitive(None)
-        self._add_action("FilterEdit", self._edit_filters)
+        self._add_action("FilterEdit", self.cb_edit_filters)
         self._add_action("PRIMARY-J", self.jump, "<PRIMARY>J")
 
-    def _set_sensitive(self, person):
+    def _set_sensitive(self, person: Person | None) -> None:
         """
         Enable the actions possible for the active person, or None.
         """
@@ -584,7 +635,7 @@ class CoupleView(NavigationView):
     # ---------------------------------------------------------------------
     # Navigation
     # ---------------------------------------------------------------------
-    def change_db(self, db):
+    def cb_change_db(self, db: DbReadBase) -> None:
         """
         Called when another database is opened.
         """
@@ -593,9 +644,9 @@ class CoupleView(NavigationView):
         self.parent_families = {}
         if self.active:
             self.bookmarks.redraw()
-        self.data_changed()
+        self.cb_data_changed()
 
-    def data_changed(self, *args):
+    def cb_data_changed(self, *args: Any) -> None:
         """
         Redraw the view now, or when it is shown again.
         """
@@ -604,14 +655,16 @@ class CoupleView(NavigationView):
         else:
             self.dirty = True
 
-    def goto_handle(self, handle):
+    def goto_handle(self, handle: PersonHandle) -> None:
         """
         Show the given person.
         """
         self.change_active(handle)
         self.build_tree()
 
-    def _show_person(self, handle, family_handle=None):
+    def _show_person(
+        self, handle: PersonHandle, family_handle: FamilyHandle | None = None
+    ) -> None:
         """
         Make a person active, showing the given family if it is one of theirs.
         """
@@ -622,7 +675,7 @@ class CoupleView(NavigationView):
         else:
             self.change_active(handle)
 
-    def _show_parents(self, handle, family_handle):
+    def _show_parents(self, handle: PersonHandle, family_handle: FamilyHandle) -> None:
         """
         Show another pair of parents of a partner.
         """
@@ -632,7 +685,7 @@ class CoupleView(NavigationView):
     # ---------------------------------------------------------------------
     # Building the display
     # ---------------------------------------------------------------------
-    def build_tree(self):
+    def build_tree(self) -> None:
         """
         Rebuild the display for the active person.
         """
@@ -685,7 +738,9 @@ class CoupleView(NavigationView):
         self.canvas.show_all()
         self.uistate.modify_statusbar(self.dbstate)
 
-    def _get_title(self, family, handle, slot):
+    def _get_title(
+        self, family: Family | None, handle: PersonHandle | None, slot: int
+    ) -> str:
         """
         Return the title of a partner, by the same rule as the web report.
 
@@ -704,7 +759,7 @@ class CoupleView(NavigationView):
             return _("Husband")
         return _("Partner")
 
-    def _get_family(self, person):
+    def _get_family(self, person: Person) -> Family | None:
         """
         Return the family to show: the one chosen, or the first of the person.
         """
@@ -715,7 +770,13 @@ class CoupleView(NavigationView):
             return self.dbstate.db.get_family_from_handle(self.family_handle)
         return None
 
-    def _build_panel(self, title, pager=None, buttons=(), padding=8):
+    def _build_panel(
+        self,
+        title: str,
+        pager: Gtk.Widget | None = None,
+        buttons: Sequence[_Button] = (),
+        padding: int = 8,
+    ) -> tuple[Gtk.Frame, Gtk.Box]:
         """
         Return a framed panel with a title, and the box for its contents.
 
@@ -744,7 +805,7 @@ class CoupleView(NavigationView):
         return frame, box
 
     @staticmethod
-    def _build_button(icon, tooltip):
+    def _build_button(icon: str, tooltip: str) -> Gtk.Button:
         """
         Return a small button showing an icon.
         """
@@ -758,7 +819,7 @@ class CoupleView(NavigationView):
         )
         return button
 
-    def _build_parents(self, handle):
+    def _build_parents(self, handle: PersonHandle | None) -> Gtk.Widget:
         """
         Return the panel with the parents of a partner.
         """
@@ -815,7 +876,13 @@ class CoupleView(NavigationView):
         self.parent_cards.append(cards)
         return frame
 
-    def _build_partner(self, title, handle, other, slot):
+    def _build_partner(
+        self,
+        title: str,
+        handle: PersonHandle | None,
+        other: PersonHandle | None,
+        slot: int,
+    ) -> Gtk.Widget:
         """
         Return the panel with all details of a partner.
 
@@ -867,7 +934,7 @@ class CoupleView(NavigationView):
             return frame
 
         select = (handle, self.family_handle, None)
-        card.connect("button-press-event", self._card_pressed, *select)
+        card.connect("button-press-event", self.cb_card_pressed, *select)
         person = database.get_person_from_handle(handle)
         name = self._build_name(person, select)
         name.set_hexpand(True)
@@ -887,7 +954,7 @@ class CoupleView(NavigationView):
         return frame
 
     @staticmethod
-    def _build_active_bar(active):
+    def _build_active_bar(active: bool) -> Gtk.Widget:
         """
         Return the bar marking the active person, or an empty space.
         """
@@ -901,7 +968,7 @@ class CoupleView(NavigationView):
             )
         return bar
 
-    def _build_photo(self, person):
+    def _build_photo(self, person: Person) -> Gtk.Image | None:
         """
         Return the first image of a person, or None.
         """
@@ -922,7 +989,7 @@ class CoupleView(NavigationView):
                 )
         return None
 
-    def _build_marriage(self, family):
+    def _build_marriage(self, family: Family | None) -> Gtk.Widget:
         """
         Return the panel with the date and place of the marriage.
         """
@@ -935,7 +1002,9 @@ class CoupleView(NavigationView):
         box.get_children()[0].pack_start(label, True, True, 0)
         return frame
 
-    def _build_children(self, children, couple):
+    def _build_children(
+        self, children: list[tuple[PersonHandle, FamilyHandle, bool]], couple: _Couple
+    ) -> Gtk.Widget:
         """
         Return the panel with the numbered children.
         """
@@ -976,11 +1045,11 @@ class CoupleView(NavigationView):
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.set_min_content_height(_CHILDREN_HEIGHT)
         scroll.add(columns)
-        scroll.connect("size-allocate", columns.size_changed)
+        scroll.connect("size-allocate", columns.cb_size_changed)
         box.pack_start(scroll, True, True, 0)
         return frame
 
-    def _has_children(self, handle):
+    def _has_children(self, handle: PersonHandle) -> bool:
         """
         Return whether a person has any children.
         """
@@ -991,7 +1060,9 @@ class CoupleView(NavigationView):
             for family_handle in person.get_family_handle_list()
         )
 
-    def _describe_other_parent(self, family_handle, couple):
+    def _describe_other_parent(
+        self, family_handle: FamilyHandle, couple: _Couple
+    ) -> str:
         """
         Return the name of the parent who is not one of the couple.
         """
@@ -1002,11 +1073,17 @@ class CoupleView(NavigationView):
                 return name_displayer.display(database.get_person_from_handle(handle))
         return ""
 
-    def _build_pager(self, handles, current, title, callback):
+    def _build_pager(
+        self,
+        handles: list[FamilyHandle],
+        current: FamilyHandle | None,
+        title: str,
+        callback: Callable[[FamilyHandle], None],
+    ) -> Gtk.Widget:
         """
         Return the buttons used to step through the given families.
         """
-        index = handles.index(current)
+        index = handles.index(current) if current else 0
         box = Gtk.Box()
         box.set_tooltip_text(title)
         label = Gtk.Label(label="%d/%d" % (index + 1, len(handles)))
@@ -1021,7 +1098,7 @@ class CoupleView(NavigationView):
         return box
 
     @staticmethod
-    def _build_label(markup, xalign=0):
+    def _build_label(markup: str, xalign: float = 0) -> Gtk.Label:
         """
         Return a label that is shortened if needed, with a tooltip.
         """
@@ -1032,8 +1109,14 @@ class CoupleView(NavigationView):
         return label
 
     def _build_card(
-        self, handle, family_handle, parent_family=None, prefix="", suffix="", bold=True
-    ):
+        self,
+        handle: PersonHandle | None,
+        family_handle: FamilyHandle | None,
+        parent_family: FamilyHandle | None = None,
+        prefix: str = "",
+        suffix: str = "",
+        bold: bool = True,
+    ) -> Gtk.Widget:
         """
         Return the short description of a parent or child.
 
@@ -1052,14 +1135,21 @@ class CoupleView(NavigationView):
                 self._build_label("<small>%s</small>" % escape(line))
                 for line in self._describe(person)
             ]
-            card.connect("button-press-event", self._card_pressed, *select)
+            card.connect("button-press-event", self.cb_card_pressed, *select)
         else:
             widgets = [self._build_label("<i>%s</i>" % escape(_("Unknown")))]
         for widget in widgets:
             box.pack_start(widget, False, False, 0)
         return card
 
-    def _build_name(self, person, select, prefix="", suffix="", bold=True):
+    def _build_name(
+        self,
+        person: Person,
+        select: _Selection,
+        prefix: str = "",
+        suffix: str = "",
+        bold: bool = True,
+    ) -> Gtk.Widget:
         """
         Return the name and ID of a person, followed by the colors of the tags
         and a button to edit the person.
@@ -1079,8 +1169,8 @@ class CoupleView(NavigationView):
 
         box = Gtk.Box(spacing=4)
         for label, callback, args in (
-            (self._build_label(markup), self._name_pressed, select),
-            (id_label, self._id_pressed, (gramps_id,)),
+            (self._build_label(markup), self.cb_name_pressed, select),
+            (id_label, self.cb_id_pressed, (gramps_id,)),
         ):
             area = Gtk.EventBox(visible_window=False)
             area.add(label)
@@ -1100,11 +1190,11 @@ class CoupleView(NavigationView):
         button = self._build_button(
             _EDIT, _("Edit Person (%s)") % name_displayer.display(person)
         )
-        button.connect("clicked", self._edit_person, person.get_handle())
+        button.connect("clicked", self.cb_edit_person, person.get_handle())
         box.pack_start(button, False, False, 0)
         return box
 
-    def _build_bookmark(self, number, handle):
+    def _build_bookmark(self, number: int, handle: PersonHandle) -> Gtk.Widget:
         """
         Return the framed shortcut number of a bookmark. A click removes it.
         """
@@ -1119,11 +1209,11 @@ class CoupleView(NavigationView):
         shortcut = self.bookmarks.get_shortcut_label(number)
         area.set_tooltip_text("%s (%s)" % (_("Remove bookmark"), shortcut))
         area.add(label)
-        area.connect("button-press-event", self._bookmark_pressed, handle)
+        area.connect("button-press-event", self.cb_bookmark_pressed, handle)
         return area
 
     @staticmethod
-    def _build_tag(tag):
+    def _build_tag(tag: Tag) -> Gtk.Widget:
         """
         Return a small square in the color of a tag.
         """
@@ -1141,7 +1231,7 @@ class CoupleView(NavigationView):
         )
         return square
 
-    def _is_alive(self, person):
+    def _is_alive(self, person: Person) -> bool:
         """
         Return whether a person may be alive.
         """
@@ -1154,7 +1244,7 @@ class CoupleView(NavigationView):
             return True
 
     @staticmethod
-    def _describe_age(birth):
+    def _describe_age(birth: Event | None) -> str:
         """
         Return the present age of a person born at the given event.
         """
@@ -1165,7 +1255,7 @@ class CoupleView(NavigationView):
             )
         return ""
 
-    def _describe(self, person):
+    def _describe(self, person: Person) -> list[str]:
         """
         Return the lines on the birth, and the death or age of a person.
         """
@@ -1185,13 +1275,13 @@ class CoupleView(NavigationView):
             lines.append("%s %s" % (self._get_symbol(death), text))
         return lines
 
-    def _get_details(self, person):
+    def _get_details(self, person: Person) -> list[tuple[str, str]]:
         """
         Return the (title, text) pairs on the birth and death of a partner.
         """
         database = self.dbstate.db
 
-        def describe(main_type, *others):
+        def describe(main_type: int, *others: int) -> tuple[str, str]:
             """Return the pair of the best event of the given types."""
             event = get_vital_event(
                 database, person, main_type, lambda etype: etype in others
@@ -1212,7 +1302,7 @@ class CoupleView(NavigationView):
             describe(EventType.BURIAL, EventType.CREMATION),
         ]
 
-    def _describe_event(self, event):
+    def _describe_event(self, event: Event | None) -> str:
         """
         Return the date and place of an event.
         """
@@ -1221,7 +1311,7 @@ class CoupleView(NavigationView):
         place = place_displayer.display_event(self.dbstate.db, event)
         return ", ".join(part for part in (get_date(event), place) if part)
 
-    def _get_symbol(self, event, default=EventType.DEATH):
+    def _get_symbol(self, event: Event | None, default: int = EventType.DEATH) -> str:
         """
         Return the symbol of a birth or death event, or of the default type.
         """
@@ -1245,14 +1335,21 @@ class CoupleView(NavigationView):
     # ---------------------------------------------------------------------
     # Callbacks
     # ---------------------------------------------------------------------
-    def _card_pressed(self, obj, event, handle, family_handle, parent_family):
+    def cb_card_pressed(
+        self,
+        obj: Any,
+        event: Gdk.Event,
+        handle: PersonHandle,
+        family_handle: FamilyHandle | None,
+        parent_family: FamilyHandle | None,
+    ) -> bool:
         """
         Select the person, or open the menu with the right button.
         """
         if event.type != Gdk.EventType.BUTTON_PRESS:
             return False
         if event.button == _LEFT_BUTTON:
-            self._select_person(handle, family_handle, parent_family)
+            self.cb_select_person(handle, family_handle, parent_family)
             return True
         if event.button == _RIGHT_BUTTON:
             person = self.dbstate.db.get_person_from_handle(handle)
@@ -1260,14 +1357,21 @@ class CoupleView(NavigationView):
             self.menu = Gtk.Menu()
             self.menu.set_reserve_toggle_size(False)
             item = Gtk.MenuItem(label=_("Edit Person (%s)") % name)
-            item.connect("activate", self._edit_person, handle)
+            item.connect("activate", self.cb_edit_person, handle)
             self.menu.append(item)
             self.menu.show_all()
             self.menu.popup_at_pointer(event)
             return True
         return False
 
-    def _name_pressed(self, obj, event, handle, family_handle, parent_family):
+    def cb_name_pressed(
+        self,
+        obj: Any,
+        event: Gdk.Event,
+        handle: PersonHandle,
+        family_handle: FamilyHandle | None,
+        parent_family: FamilyHandle | None,
+    ) -> bool:
         """
         Edit the person on a double click, or select the person.
 
@@ -1278,18 +1382,18 @@ class CoupleView(NavigationView):
             return False
         self._cancel_selection()
         if event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS:
-            self._edit_person(obj, handle)
+            self.cb_edit_person(obj, handle)
         elif event.type == Gdk.EventType.BUTTON_PRESS:
             self.selection_timer = GLib.timeout_add(
                 Gtk.Settings.get_default().get_property("gtk-double-click-time"),
-                self._select_person,
+                self.cb_select_person,
                 handle,
                 family_handle,
                 parent_family,
             )
         return True
 
-    def _cancel_selection(self):
+    def _cancel_selection(self) -> None:
         """
         Forget a selection that is waiting for a second click.
         """
@@ -1297,7 +1401,12 @@ class CoupleView(NavigationView):
             GLib.source_remove(self.selection_timer)
             self.selection_timer = None
 
-    def _select_person(self, handle, family_handle, parent_family):
+    def cb_select_person(
+        self,
+        handle: PersonHandle,
+        family_handle: FamilyHandle | None,
+        parent_family: FamilyHandle | None,
+    ) -> bool:
         """
         Show a person with the given family and parents.
         """
@@ -1307,7 +1416,9 @@ class CoupleView(NavigationView):
         self._show_person(handle, family_handle)
         return False
 
-    def _id_pressed(self, obj, event, gramps_id):
+    def cb_id_pressed(
+        self, obj: Any, event: Gdk.Event, gramps_id: PersonGrampsID
+    ) -> bool:
         """
         Copy the ID of a person to the clipboard.
         """
@@ -1320,7 +1431,9 @@ class CoupleView(NavigationView):
             )
         return True
 
-    def _bookmark_pressed(self, obj, event, handle):
+    def cb_bookmark_pressed(
+        self, obj: Any, event: Gdk.Event, handle: PersonHandle
+    ) -> bool:
         """
         Remove the bookmark of a person.
         """
@@ -1331,37 +1444,37 @@ class CoupleView(NavigationView):
             self.build_tree()
         return True
 
-    def press_bookmark_shortcut(self, *obj):
+    def cb_press_bookmark_shortcut(self, *obj: Any) -> None:
         """
         Go to, add or remove a bookmark, and show the numbers again. This is
         only used by the Bookmark Shortcuts addon.
         """
-        NavigationView.press_bookmark_shortcut(self, *obj)
+        super().cb_press_bookmark_shortcut(*obj)  # type: ignore[misc]
         self.build_tree()
 
-    def add_bookmark(self, *obj):
+    def add_bookmark(self, *obj: Any) -> None:
         """
         Bookmark the active person, and show the number of the bookmark.
         """
         NavigationView.add_bookmark(self, *obj)
         self.build_tree()
 
-    def edit_bookmarks(self, *obj):
+    def edit_bookmarks(self, *obj: Any) -> None:
         """
         Organize the bookmarks, and show their new numbers.
         """
         NavigationView.edit_bookmarks(self, *obj)
         self.build_tree()
 
-    def _edit_active(self, *obj):
+    def cb_edit_active(self, *obj: Any) -> None:
         """
         Edit the active person.
         """
         handle = self.get_active()
         if handle:
-            self._edit_person(None, handle)
+            self.cb_edit_person(None, handle)
 
-    def _edit_person(self, obj, handle):
+    def cb_edit_person(self, obj: Any, handle: PersonHandle) -> None:
         """
         Open the editor of a person.
         """
@@ -1374,7 +1487,7 @@ class CoupleView(NavigationView):
     # ---------------------------------------------------------------------
     # Changing relationships
     # ---------------------------------------------------------------------
-    def _edit_filters(self, *obj):
+    def cb_edit_filters(self, *obj: Any) -> None:
         """
         Open the editor of the person filters.
         """
@@ -1383,7 +1496,7 @@ class CoupleView(NavigationView):
         except WindowActiveError:
             pass
 
-    def _reorder(self, handle):
+    def _reorder(self, handle: PersonHandle) -> None:
         """
         Change the order of the parents and families of a person.
         """
@@ -1392,7 +1505,9 @@ class CoupleView(NavigationView):
         except WindowActiveError:
             pass
 
-    def _edit_family(self, family, callback=None):
+    def _edit_family(
+        self, family: Family, callback: Callable[[Family], None] | None = None
+    ) -> None:
         """
         Open the editor of a family. The callback gets the saved family.
         """
@@ -1401,7 +1516,7 @@ class CoupleView(NavigationView):
         except WindowActiveError:
             pass
 
-    def _add_parents(self, handle):
+    def _add_parents(self, handle: PersonHandle) -> None:
         """
         Add a new pair of parents to a partner.
         """
@@ -1413,7 +1528,7 @@ class CoupleView(NavigationView):
             family, lambda saved: self._show_parents(handle, saved.get_handle())
         )
 
-    def _select_parents(self, handle):
+    def _select_parents(self, handle: PersonHandle) -> None:
         """
         Add a partner as a child to an existing family.
         """
@@ -1430,7 +1545,9 @@ class CoupleView(NavigationView):
                 family, database.get_person_from_handle(handle)
             )
 
-    def _add_partner(self, other, slot, complete=False):
+    def _add_partner(
+        self, other: PersonHandle, slot: int, complete: bool = False
+    ) -> None:
         """
         Add a partner in the given slot, 0 being the father and 1 the mother.
 
@@ -1450,14 +1567,14 @@ class CoupleView(NavigationView):
             family, lambda saved: self._show_person(other, saved.get_handle())
         )
 
-    def _add_active_partner(self, *obj):
+    def cb_add_active_partner(self, *obj: Any) -> None:
         """
         Add a new family with the active person as parent.
         """
         handle = self.get_active()
         self._add_partner(handle, 1 - self.couple.index(handle))
 
-    def _select_child(self, couple):
+    def _select_child(self, couple: _Couple) -> None:
         """
         Add an existing person as a child of the couple.
         """
@@ -1471,9 +1588,9 @@ class CoupleView(NavigationView):
             self.dbstate, self.uistate, [], _("Select Child"), skip=skip
         ).run()
         if child:
-            self._child_saved(child, family_handle, couple)
+            self.cb_child_saved(child, family_handle, couple)
 
-    def _add_child(self, couple):
+    def _add_child(self, couple: _Couple) -> None:
         """
         Add a new person as a child of the couple.
         """
@@ -1492,12 +1609,16 @@ class CoupleView(NavigationView):
                 self.uistate,
                 [],
                 person,
-                callback=lambda child: self._child_saved(child, family_handle, couple),
+                callback=lambda child: self.cb_child_saved(
+                    child, family_handle, couple
+                ),
             )
         except WindowActiveError:
             pass
 
-    def _child_saved(self, child, family_handle, couple):
+    def cb_child_saved(
+        self, child: Person, family_handle: FamilyHandle | None, couple: _Couple
+    ) -> None:
         """
         Add a saved person to the family, creating it for a single person.
         """
