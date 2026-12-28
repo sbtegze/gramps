@@ -29,6 +29,7 @@ from gi.repository import Gtk
 # Gramps classes
 #
 # -------------------------------------------------------------------------
+from gramps.gen.lib.attribute import AttributeRoot
 
 
 # -------------------------------------------------------------------------
@@ -41,11 +42,22 @@ class SrcAttrModel(Gtk.ListStore):
         Gtk.ListStore.__init__(self, str, str, bool, object)
         self.db = db
         for attr in attr_list:
-            self.append(
-                row=[
-                    str(attr.get_type()),
-                    attr.get_value(),
-                    attr.get_privacy(),
-                    attr,
-                ]
-            )
+            self.append_attribute(attr)
+
+    def append_attribute(self, attr: AttributeRoot) -> Gtk.TreeIter:
+        """
+        Add a row showing an attribute.
+
+        :param attr: The attribute to show.
+        :type attr: AttributeRoot
+        :returns: The position of the new row.
+        :rtype: Gtk.TreeIter
+        """
+        return self.append(
+            row=[
+                str(attr.get_type()),
+                attr.get_value(),
+                attr.get_privacy(),
+                attr,
+            ]
+        )

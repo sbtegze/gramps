@@ -35,3 +35,11 @@ label.error {
   padding: 0px;
   color: inherit;
 }
+
+.cell-editor,
+.cell-editor entry,
+.cell-editor button {
+  min-height: 0px;
+  padding-top: 0px;
+  padding-bottom: 0px;
+}
