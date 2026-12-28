@@ -14,3 +14,19 @@ msgstr "kb. %s"
 #: title of the view
 msgid "Couple"
 msgstr "Pár"
+
+#: options of the view
+msgid "Number the children"
+msgstr "Gyermekek sorszámozása"
+
+msgid "Show the FamilySearch search button"
+msgstr "FamilySearch keresés gomb megjelenítése"
+
+msgid "Search on FamilySearch"
+msgstr "Keresés a FamilySearch oldalán"
+
+msgid "Show the FS person button"
+msgstr "FS személy gomb megjelenítése"
+
+msgid "Open the person on FamilySearch"
+msgstr "Személy megnyitása a FamilySearch oldalán"

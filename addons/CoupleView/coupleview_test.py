@@ -33,6 +33,7 @@ import unittest
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qsl, urlsplit
 
 # -------------------------------------------------------------------------
 #
@@ -54,6 +55,7 @@ from gramps.gen.db import DbTxn
 from gramps.gen.db.utils import make_database
 from gramps.gen.dbstate import DbState
 from gramps.gen.lib import (
+    Attribute,
     ChildRef,
     ChildRefType,
     Date,
@@ -77,9 +79,10 @@ from coupleview import (
     CoupleView,
     PersonContent,
     Photo,
-    get_age_at_death,
+    get_age_at,
     get_children,
     get_columns,
+    get_search_url,
     load_photo,
 )
 
@@ -128,6 +131,8 @@ class TestCoupleView(unittest.TestCase):
         """
         Close the database.
         """
+        # the view stays connected to the preferences
+        self.view.active = False
         self.db.close()
 
     def person(
@@ -238,7 +243,7 @@ class TestCoupleView(unittest.TestCase):
         return [text.split("  ")[0].strip("\u2640\u2642, ") for text in texts]
 
     def text(self, handle: PersonHandle) -> str:
-        """Return the short description of a person."""
+        """Return the text on the card of a person."""
         return "\n".join(self.texts(self.view._build_card(handle, None)))
 
     # children
@@ -306,23 +311,6 @@ class TestCoupleView(unittest.TestCase):
         text = self.text(self.person("P", (BIRTH, 1850, "Alba"), (DEATH, 1900, "Bree")))
         for part in ("I0000", "1850, Alba", "1900, Bree"):
             self.assertIn(part, text)
-
-    def test_baptism_and_burial_replace_undated(self) -> None:
-        """
-        A dated fallback is better than an undated birth or death.
-        """
-        text = self.text(
-            self.person(
-                "P",
-                (BIRTH, None, "Alba"),
-                (BAPTISM, 1850, None),
-                (DEATH, None, None),
-                (BURIAL, 1900, None),
-            )
-        )
-        self.assertIn("1850", text)
-        self.assertIn("1900", text)
-        self.assertNotIn("Alba", text)
 
     def test_age_if_alive(self) -> None:
         """
@@ -450,7 +438,7 @@ class TestCoupleView(unittest.TestCase):
             (event(BIRTH, 1790, stop=1800), death, "about 61 years"),
             # other events
             (event(BAPTISM, 1795, 8, 25), death, "about 61 years"),
-            (birth, event(BURIAL, 1856, 10, 5), "about 61 years"),
+            (birth, event(BURIAL, 1856, 10, 5), "61 years"),
             # not known
             (birth, event(DEATH, 1856, modifier=Date.MOD_BEFORE), ""),
             (event(BIRTH, 1795, modifier=Date.MOD_AFTER), death, ""),
@@ -459,14 +447,14 @@ class TestCoupleView(unittest.TestCase):
             (birth, None, ""),
             (Event(), death, ""),
         ):
-            self.assertEqual(get_age_at_death(born, died), expected)
+            self.assertEqual(get_age_at(born, died), expected)
 
         # a preference of Gramps, on by default
         died = event(DEATH, 1856, 8, 21)
         self.addCleanup(config.set, "preferences.age-rounded-year", True)
         for rounded, expected in ((True, "61 years"), (False, "60 years")):
             config.set("preferences.age-rounded-year", rounded)
-            self.assertEqual(get_age_at_death(birth, died), expected)
+            self.assertEqual(get_age_at(birth, died), expected)
 
     def test_age_after_death(self) -> None:
         """
@@ -485,7 +473,28 @@ class TestCoupleView(unittest.TestCase):
             texts = self.texts(card)
             age = texts.index("(about 50 years)")
             self.assertTrue(texts[age - 1].endswith("1850, Alba"))
-            self.assertEqual(sum("years" in text for text in texts), 1)
+            burial = texts.index("(about 51 years)")
+            self.assertEqual(texts[burial - 1], "1851")
+
+    def test_age_at_burial_is_optional(self) -> None:
+        """
+        The age at the burial follows the preference on events after death.
+        """
+        born, buried = (BIRTH, 1800, None), (BURIAL, 1851, None)
+        dead = self.person("A", born, (DEATH, 1850, None), buried)
+        undated = self.person("B", born, (DEATH, None, None), buried)
+        self.addCleanup(config.set, "preferences.age-after-death", True)
+        for handle, option, ages in (
+            (dead, True, ["(about 50 years)", "(about 51 years)"]),
+            (dead, False, ["(about 50 years)"]),
+            (undated, True, ["(about 51 years)"]),
+            # the only age known
+            (undated, False, ["(about 51 years)"]),
+        ):
+            self.view.goto_handle(handle)
+            config.set("preferences.age-after-death", option)
+            texts = self.texts(self.view.partner_cards[0])
+            self.assertEqual([text for text in texts if "years" in text], ages)
 
     def test_age_is_not_shortened(self) -> None:
         """
@@ -640,11 +649,13 @@ class TestCoupleView(unittest.TestCase):
         self.family(father, self.person("W1"), half)
         family = self.family(father, self.person("W2"), self.person("C"))
         self.view._show_person(father, family)
-        # the last text is the unknown birth
-        texts = [self.texts(card)[:-1] for card in self.view.child_cards]
+        texts = [self.texts(card) for card in self.view.child_cards]
+        for card in texts:
+            self.assertEqual(card[-4:-1], ["Birth", "unknown", "Age"])
+            del card[-4:]
         self.assertEqual(
             texts,
-            [["\u2642 , C", "I00004"], ["\u00bd \u2642 , H", "I00001", "(, W1)"]],
+            [[", C \u2642", "I00004"], ["\u00bd , H \u2642", "I00001", "(, W1)"]],
         )
 
     def test_unknown_birth(self) -> None:
@@ -652,11 +663,10 @@ class TestCoupleView(unittest.TestCase):
         A birth without a date is marked as unknown.
         """
         for events, expected in (
-            ((), "* unknown"),
-            (((BIRTH, None, None),), "* unknown"),
-            (((BIRTH, None, "Alba"),), "* unknown, Alba"),
-            (((BIRTH, 1850, None),), "* 1850"),
-            (((BIRTH, None, None), (BAPTISM, 1851, None)), "~ 1851"),
+            ((), "unknown"),
+            (((BIRTH, None, None),), "unknown"),
+            (((BIRTH, None, "Alba"),), "unknown, Alba"),
+            (((BIRTH, 1850, None),), "1850"),
         ):
             parent, person = self.person("F", *events), self.person("P")
             child = self.person("C", *events)
@@ -664,7 +674,231 @@ class TestCoupleView(unittest.TestCase):
             self.family(person, None, child)
             self.view.goto_handle(person)
             for card in (self.view.parent_cards[0][0], self.view.child_cards[0]):
-                self.assertEqual(self.texts(card)[2], expected)
+                self.assertEqual(self.texts(card)[2:4], ["Birth", expected])
+
+    def test_same_details_for_everyone(self) -> None:
+        """
+        Parents and children have the same details as the partners.
+        """
+        events = (
+            (BIRTH, 1800, "Alba"),
+            (BAPTISM, 1801, None),
+            (DEATH, 1850, "Bree"),
+            (BURIAL, 1851, None),
+        )
+        parent, person, child = [self.person(name, *events) for name in "FPC"]
+        self.family(parent, None, person)
+        self.family(person, None, child)
+        self.view.goto_handle(person)
+        texts = self.texts(self.view.partner_cards[0])[2:]
+        self.assertEqual(texts[:4], ["Birth", "1800, Alba", "Baptism", "1801"])
+        height = self.view.partner_cards[0].get_preferred_height()
+        for card in (self.view.parent_cards[0][0], self.view.child_cards[0]):
+            self.assertEqual(self.texts(card)[2:], texts)
+            self.assertEqual(card.get_preferred_height(), height)
+
+    def test_parents_are_aligned(self) -> None:
+        """
+        Both mothers start at the same height, whatever is known of the fathers.
+        """
+        person, wife = self.person("P"), self.person("W")
+        events = ((BIRTH, 1800, None), (BAPTISM, 1800, None), (DEATH, 1850, None))
+        self.family(self.person("F1", *events), self.person("M1"), person)
+        self.family(None, self.person("M2"), wife)
+        self.family(person, wife)
+        self.view.goto_handle(person)
+        window = Gtk.OffscreenWindow()
+        window.add(self.view.scroll)
+        window.show_all()
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+        for first, second in zip(*self.view.parent_cards):
+            self.assertEqual(first.get_allocation().y, second.get_allocation().y)
+        heights = [cards[0].get_allocated_height() for cards in self.view.parent_cards]
+        self.assertGreater(heights[0], 50)
+        self.assertEqual(heights[0], heights[1])
+        window.destroy()
+
+    def test_active_person_is_marked(self) -> None:
+        """
+        Only the panel of the active person is marked.
+        """
+        father, mother = self.person("F"), self.person("M")
+        family = self.family(father, mother)
+        for handle, expected in ((father, [True, False]), (mother, [False, True])):
+            self.view._show_person(handle, family)
+            marked = [
+                card.get_ancestor(Gtk.Frame)
+                .get_style_context()
+                .has_class("active-person")
+                for card in self.view.partner_cards
+            ]
+            self.assertEqual(marked, expected)
+
+    def test_number_of_children_is_optional(self) -> None:
+        """
+        The children are numbered only if the option is on.
+        """
+        father = self.person("F")
+        self.family(father, None, self.person("A"), self.person("B"))
+        self.view.goto_handle(father)
+
+        def numbers() -> list[str]:
+            """Return the texts beside the cards of the children."""
+            texts = []
+            for card in self.view.child_cards:
+                line = card.get_parent().get_children()
+                texts += [self.texts(child)[0] for child in line if child != card]
+            return texts
+
+        dialog = MagicMock()
+        (panel,) = self.view._get_configure_page_funcs()
+        panel(dialog)
+        option = dialog.add_checkbox.call_args_list[0].args[3]
+        self.assertTrue(self.view.can_configure())
+        self.assertEqual(numbers(), ["1", "2"])
+        self.view._config.set(option, False)
+        self.assertEqual(numbers(), [])
+        self.assertEqual(self.names(self.view.child_cards), ["A", "B"])
+        self.view._config.set(option, True)
+        self.assertEqual(numbers(), ["1", "2"])
+
+    def test_search_button_is_optional(self) -> None:
+        """
+        Everyone has a button to search for them if the option is on.
+        """
+        parent, father, child = [self.person(name) for name in ("P Q", "F", "C")]
+        self.family(parent, None, father)
+        self.family(father, None, child)
+        self.view.goto_handle(father)
+        self.assertEqual(self.buttons(self.view.canvas, "Search on"), [])
+        option = "interface.couple-familysearch"
+        self.view._config.set(option, True)
+        self.addCleanup(self.view._config.set, option, False)
+        buttons = self.buttons(self.view.canvas, "Search on")
+        self.assertEqual(len(buttons), 3)
+        with patch("coupleview.display_url") as display:
+            buttons[0].clicked()
+        display.assert_called_once_with(
+            "https://www.familysearch.org/search/record/results?q.givenName=P%20Q"
+        )
+
+    def test_familysearch_person_button(self) -> None:
+        """
+        Only a person with a FamilySearch ID has a button to open their page.
+        """
+        parent, father, child = [self.person(name) for name in "PFC"]
+        self.family(parent, None, father)
+        self.family(father, None, child)
+        with DbTxn("test", self.db) as trans:
+            for handle, kind, value in (
+                (parent, "_FSFTID", " "),
+                (father, "Nickname", "ABCD-123"),
+                (child, "_FSFTID", "ABCD-123 "),
+            ):
+                attribute = Attribute()
+                attribute.set_type(kind)
+                attribute.set_value(value)
+                person = self.db.get_person_from_handle(handle)
+                person.add_attribute(attribute)
+                self.db.commit_person(person, trans)
+        self.view.goto_handle(father)
+        tooltip = "Open the person on"
+        self.assertEqual(self.buttons(self.view.canvas, tooltip), [])
+        option = "interface.couple-familysearch-person"
+        self.view._config.set(option, True)
+        self.addCleanup(self.view._config.set, option, False)
+        (button,) = self.buttons(self.view.canvas, tooltip)
+        self.assertEqual(self.buttons(self.view.child_cards[0], tooltip), [button])
+        self.assertEqual(self.texts(button), ["ABCD-123"])
+        # the line is not higher than one without an ID
+        lines = [button.get_parent()]
+        lines.append(self.widgets(self.view.partner_cards[0].get_child().texts)[0])
+        heights = [line.get_preferred_height() for line in lines]
+        self.assertEqual(heights[0], heights[1])
+        with patch("coupleview.display_url") as display:
+            for language in ("hu", "pt_BR"):
+                with patch("coupleview.glocale") as locale:
+                    locale.language = [language, "en"]
+                    button.clicked()
+        self.assertEqual(
+            [call.args[0] for call in display.call_args_list],
+            [
+                "https://www.familysearch.org/%s/tree/person/details/ABCD-123" % part
+                for part in ("hu", "pt")
+            ],
+        )
+
+    def test_search_terms(self) -> None:
+        """
+        The search has the birth, or else the baptism, and the death.
+        """
+
+        def terms(handle: PersonHandle) -> dict[str, str]:
+            """Return the terms of the search for a person."""
+            person = self.db.get_person_from_handle(handle)
+            url = get_search_url(self.db, person)
+            found = dict(parse_qsl(urlsplit(url).query, strict_parsing=True))
+            self.assertEqual(found.pop("q.givenName"), "\u00c1 & B")
+            return {key.removeprefix("q."): value for key, value in found.items()}
+
+        birth = {"birthLikeDate.from": "1850", "birthLikeDate.to": "1850"}
+        for events, expected in (
+            ((), {}),
+            (((BIRTH, None, None), (BURIAL, 1900, "Alba")), {}),
+            (
+                (
+                    (BIRTH, 1850, "Alba, Bree"),
+                    (BAPTISM, 1851, "Bree"),
+                    (DEATH, 1900, None),
+                ),
+                {
+                    **birth,
+                    "birthLikePlace": "Alba, Bree",
+                    "deathLikeDate.from": "1900",
+                    "deathLikeDate.to": "1900",
+                },
+            ),
+            # the baptism replaces an unknown birth
+            (
+                ((BAPTISM, 1850, "Alba"),),
+                {
+                    "anyDate.from": "1850",
+                    "anyDate.to": "1850",
+                    "anyPlace": "Alba",
+                },
+            ),
+            (((BIRTH, None, None), (BAPTISM, None, "Alba")), {"anyPlace": "Alba"}),
+            (
+                ((BIRTH, None, "Alba"), (BAPTISM, 1850, "Bree")),
+                {"birthLikePlace": "Alba"},
+            ),
+            (((DEATH, None, "Alba"),), {"deathLikePlace": "Alba"}),
+        ):
+            self.assertEqual(terms(self.person("\u00c1 & B", *events)), expected)
+
+        # dates that are not a single year
+        for modifier, expected in (
+            (Date.MOD_ABOUT, birth),
+            (Date.MOD_BEFORE, {"birthLikeDate.to": "1850"}),
+            (Date.MOD_AFTER, {"birthLikeDate.from": "1850"}),
+            (
+                Date.MOD_RANGE,
+                {"birthLikeDate.from": "1850", "birthLikeDate.to": "1855"},
+            ),
+        ):
+            handle = self.person("\u00c1 & B", (BIRTH, 1850, None))
+            person = self.db.get_person_from_handle(handle)
+            event = self.db.get_event_from_handle(person.get_event_ref_list()[0].ref)
+            value: tuple[Any, ...] = (0, 0, 1850, False)
+            if modifier == Date.MOD_RANGE:
+                value += (0, 0, 1855, False)
+            date = Date()
+            date.set(modifier=modifier, value=value)
+            event.set_date_object(date)
+            with DbTxn("test", self.db) as trans:
+                self.db.commit_event(event, trans)
+            self.assertEqual(terms(handle), expected)
 
     def test_gender_symbols(self) -> None:
         """
@@ -677,7 +911,7 @@ class TestCoupleView(unittest.TestCase):
             (Person.OTHER, "\u26a5"),
         ):
             text = self.text(self.person("P", gender=gender))
-            self.assertTrue(text.startswith(symbol), text)
+            self.assertTrue(text.startswith(", P %s\n" % symbol), text)
 
     def test_only_children_with_descendants_are_bold(self) -> None:
         """
@@ -695,7 +929,7 @@ class TestCoupleView(unittest.TestCase):
             Return whether the name on a card is bold.
             """
             name = self.widgets(card.get_child().texts)[0]
-            return "<b>" in self.widgets(name)[0].get_child().get_label()
+            return "<b>" in self.widgets(name)[0].get_label()
 
         self.assertEqual(
             [is_bold(card) for card in self.view.child_cards], [True, False, False]
@@ -860,15 +1094,15 @@ class TestCoupleView(unittest.TestCase):
 
         # nor does selecting him as the parent of a half sibling
         self.view.goto_handle(half)
-        self.view.cb_select_person(grandfather, other, None)
+        self.view._select_person(grandfather, other, None)
         self.assertEqual(self.view.get_active(), grandfather)
         self.assertEqual(self.view.family_handle, direct)
 
         # another partner can still be chosen, and the couple shown stays
         self.view._show_person(grandfather, other)
         self.assertEqual(self.names(self.view.partner_cards), ["G", "W1"])
-        self.view.cb_select_person(wife1, other, None)
-        self.view.cb_select_person(grandfather, other, None)
+        self.view._select_person(wife1, other, None)
+        self.view._select_person(grandfather, other, None)
         self.assertEqual(self.names(self.view.partner_cards), ["G", "W1"])
         self.view.goto_handle(wife1)
         self.view._show_person(grandfather, other)
@@ -906,39 +1140,51 @@ class TestCoupleView(unittest.TestCase):
         kind: Gdk.EventType = Gdk.EventType.BUTTON_PRESS,
         button: int = 1,
     ) -> bool:
-        """Press a button on the name (0) or ID (1) of a parent or child."""
+        """Press a button on the ID (1) or bookmark (2) of a parent or child."""
         name = self.widgets(card.get_child().texts)[0]
         event = Gdk.Event.new(kind)
         event.button.button = button
         return self.widgets(name)[index].emit("button-press-event", event)
 
-    def test_click_on_name(self) -> None:
+    def test_double_click_selects(self) -> None:
         """
-        A double click edits a person, a single one selects.
+        A double click on a partner, parent or child selects the person, but a
+        single one or another button does not.
         """
-        father, child = self.person("F"), self.person("C")
-        self.family(father, None, child)
-        self.view.goto_handle(father)
-        with (
-            patch("coupleview.EditPerson") as editor,
-            patch("coupleview.GLib") as glib,
+        parent, person, wife, child = [self.person(name) for name in "PFWC"]
+        self.family(parent, None, person)
+        self.family(person, wife, child)
+        single = Gdk.EventType.BUTTON_PRESS
+        double = Gdk.EventType.DOUBLE_BUTTON_PRESS
+        for cards, index, handle in (
+            (lambda: self.view.parent_cards[0], 0, parent),
+            (lambda: self.view.partner_cards, 1, wife),
+            (lambda: self.view.child_cards, 0, child),
         ):
-            # the events of a double click
-            card = self.view.child_cards[0]
-            self.assertTrue(self.press_name(card, 0))
-            self.assertTrue(self.press_name(card, 0))
-            self.assertTrue(self.press_name(card, 0, Gdk.EventType.DOUBLE_BUTTON_PRESS))
-            self.assertEqual(editor.call_args[0][3].get_handle(), child)
-            self.assertEqual(glib.source_remove.call_count, 2)
-            self.assertIsNone(self.view.selection_timer)
-            self.assertEqual(self.view.get_active(), father)
-            # a single click selects the person when the time is over
-            self.press_name(card, 0)
-            self.assertEqual(self.view.get_active(), father)
-            _, callback, *args = glib.timeout_add.call_args[0]
-            self.assertFalse(callback(*args))
-            self.assertEqual(self.view.get_active(), child)
-            editor.assert_called_once()
+            self.view.goto_handle(person)
+            for kind, button, expected in (
+                (single, 1, person),
+                (double, 2, person),
+                (double, 1, handle),
+            ):
+                event = Gdk.Event.new(kind)
+                event.button.button = button
+                pressed = cards()[index].emit("button-press-event", event)
+                self.assertEqual(pressed, expected == handle)
+                self.assertEqual(self.view.get_active(), expected)
+
+    def test_double_click_on_button(self) -> None:
+        """
+        A double click on a button is not passed on to the card.
+        """
+        self.view.goto_handle(self.person("P"))
+        (button,) = self.buttons(self.view.partner_cards[0], "Edit Person")
+        for kind, stopped in (
+            (Gdk.EventType.BUTTON_PRESS, False),
+            (Gdk.EventType.DOUBLE_BUTTON_PRESS, True),
+        ):
+            event = Gdk.Event.new(kind)
+            self.assertEqual(button.emit("button-press-event", event), stopped)
 
     def test_click_on_id(self) -> None:
         """
