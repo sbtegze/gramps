@@ -181,6 +181,8 @@ if LIB_PATH not in sys.path:
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir))
 
 sys.path.insert(0, ROOT_DIR)
+# Marks the customized version, only where the version is shown
+VERSION += "-sbtegze"
 if DEV_VERSION:
     git_revision = get_git_revision().replace("\n", "")
     VERSION += git_revision
