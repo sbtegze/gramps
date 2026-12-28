@@ -798,6 +798,82 @@ class TestCoupleView(unittest.TestCase):
         self.buttons(self.view.canvas)[1].clicked()
         self.assertEqual(self.names(self.view.partner_cards), ["F", "W1"])
 
+    def test_partner_with_most_children_is_shown_first(self) -> None:
+        """
+        The default family is the one with the most children in common.
+        """
+        father = self.person("F")
+        self.family(father, self.person("W1"), self.person("A"))
+        self.family(father, self.person("W2"), self.person("B"), self.person("C"))
+        self.family(father, self.person("W3"), self.person("D"), self.person("E"))
+        self.view.goto_handle(father)
+        self.assertEqual(self.names(self.view.partner_cards), ["F", "W2"])
+        self.assertIn("2/3", self.texts(self.view.canvas))
+        # a partner chosen with the pager stays
+        self.buttons(self.view.canvas)[0].clicked()
+        self.assertEqual(self.names(self.view.partner_cards), ["F", "W1"])
+        self.view.build_tree()
+        self.assertEqual(self.names(self.view.partner_cards), ["F", "W1"])
+
+    def test_stepchildren_do_not_count_for_default_family(self) -> None:
+        """
+        Children of only one of the partners do not make a family the default.
+        """
+        father = self.person("F")
+        self.family(
+            father,
+            self.person("W1"),
+            self.person("A"),
+            self.person("B"),
+            relation=ChildRefType.STEPCHILD,
+        )
+        self.family(father, self.person("W2"), self.person("C"))
+        self.view.goto_handle(father)
+        self.assertEqual(self.names(self.view.partner_cards), ["F", "W2"])
+
+    def test_direct_ancestors_are_shown_first(self) -> None:
+        """
+        An ancestor of the home person is shown with the other direct ancestor.
+        """
+        home, father = self.person("H"), self.person("F")
+        half, grandfather = self.person("A"), self.person("G")
+        wife1 = self.person("W1", gender=Person.FEMALE)
+        wife2 = self.person("W2", gender=Person.FEMALE)
+        other = self.family(grandfather, wife1, half, self.person("B"))
+        direct = self.family(grandfather, wife2, father)
+        self.family(father, self.person("M"), home)
+
+        # without a home person the number of children decides
+        self.view.goto_handle(grandfather)
+        self.assertEqual(self.names(self.view.partner_cards), ["G", "W1"])
+        with DbTxn("test", self.db):
+            self.db.set_default_person_handle(home)
+        self.view.goto_handle(half)
+        self.view.goto_handle(grandfather)
+        self.assertEqual(self.names(self.view.partner_cards), ["G", "W2"])
+
+        # the family shown before does not matter
+        self.view.goto_handle(wife1)
+        self.assertEqual(self.names(self.view.partner_cards), ["G", "W1"])
+        self.view.goto_handle(grandfather)
+        self.assertEqual(self.names(self.view.partner_cards), ["G", "W2"])
+
+        # nor does selecting him as the parent of a half sibling
+        self.view.goto_handle(half)
+        self.view.cb_select_person(grandfather, other, None)
+        self.assertEqual(self.view.get_active(), grandfather)
+        self.assertEqual(self.view.family_handle, direct)
+
+        # another partner can still be chosen, and the couple shown stays
+        self.view._show_person(grandfather, other)
+        self.assertEqual(self.names(self.view.partner_cards), ["G", "W1"])
+        self.view.cb_select_person(wife1, other, None)
+        self.view.cb_select_person(grandfather, other, None)
+        self.assertEqual(self.names(self.view.partner_cards), ["G", "W1"])
+        self.view.goto_handle(wife1)
+        self.view._show_person(grandfather, other)
+        self.assertEqual(self.names(self.view.partner_cards), ["G", "W1"])
+
     def test_parents_are_paged(self) -> None:
         """
         The pager shows the next parents of a person.

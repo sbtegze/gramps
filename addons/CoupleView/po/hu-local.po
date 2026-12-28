@@ -10,3 +10,7 @@ msgstr ""
 #: age at death
 msgid "about %s"
 msgstr "kb. %s"
+
+#: title of the view
+msgid "Couple"
+msgstr "Pár"

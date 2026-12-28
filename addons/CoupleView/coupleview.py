@@ -545,6 +545,7 @@ class CoupleView(NavigationView):
 
         # family of the couple shown
         self.family_handle: FamilyHandle | None = None
+        self.family_chosen = False  # going to a person with a family chosen
         # the parent family chosen of a person
         self.parent_families: dict[PersonHandle, FamilyHandle] = {}
         self.shown_handle = None
@@ -863,7 +864,9 @@ class CoupleView(NavigationView):
         if handle == self.get_active():
             self.build_tree()
         else:
+            self.family_chosen = bool(family_handle)
             self.change_active(handle)
+            self.family_chosen = False
 
     def _show_parents(self, handle: PersonHandle, family_handle: FamilyHandle) -> None:
         """
@@ -892,11 +895,15 @@ class CoupleView(NavigationView):
             self._set_sensitive(None)
             return
 
+        person = database.get_person_from_handle(handle)
         if handle != self.shown_handle:
             self.shown_handle = handle
             self.scroll.get_vadjustment().set_value(0)
+            if not self.family_chosen:
+                self.family_handle = (
+                    self._get_direct_family(person) or self.family_handle
+                )
 
-        person = database.get_person_from_handle(handle)
         family = self._get_family(person)
         if family:
             couple = (family.get_father_handle(), family.get_mother_handle())
@@ -951,14 +958,51 @@ class CoupleView(NavigationView):
 
     def _get_family(self, person: Person) -> Family | None:
         """
-        Return the family to show: the one chosen, or the first of the person.
+        Return the family to show: the one chosen, the one the home person
+        descends from, or the one where the partners have the most children in
+        common. The first one wins a tie.
         """
         handles = person.get_family_handle_list()
         if self.family_handle not in handles:
-            self.family_handle = handles[0] if handles else None
+            self.family_handle = self._get_direct_family(person) or max(
+                handles, key=self._count_shared, default=None
+            )
         if self.family_handle:
             return self.dbstate.db.get_family_from_handle(self.family_handle)
         return None
+
+    def _get_direct_family(self, person: Person) -> FamilyHandle | None:
+        """
+        Return the family of the person that the home person descends from, or
+        None. It is only searched for if the person has several families.
+        """
+        handles = person.get_family_handle_list()
+        if len(handles) < 2:
+            return None
+        database = self.dbstate.db
+        home = database.get_default_person()
+        pending = [home.get_main_parents_family_handle()] if home else []
+        direct: set[FamilyHandle] = set()
+        while pending:
+            family_handle = pending.pop()
+            if not family_handle or family_handle in direct:
+                continue
+            direct.add(family_handle)
+            family = database.get_family_from_handle(family_handle)
+            for parent in (family.get_father_handle(), family.get_mother_handle()):
+                if parent:
+                    ancestor = database.get_person_from_handle(parent)
+                    pending.append(ancestor.get_main_parents_family_handle())
+        return max(direct.intersection(handles), key=self._count_shared, default=None)
+
+    def _count_shared(self, family_handle: FamilyHandle) -> int:
+        """
+        Return the number of children the partners of a family have in common.
+        """
+        database = self.dbstate.db
+        family = database.get_family_from_handle(family_handle)
+        couple = (family.get_father_handle(), family.get_mother_handle())
+        return sum(shared for _, _, shared in get_children(database, family, couple))
 
     def _build_panel(
         self,
@@ -1636,9 +1680,13 @@ class CoupleView(NavigationView):
         parent_family: FamilyHandle | None,
     ) -> bool:
         """
-        Show a person with the given family and parents.
+        Show a person with the given family and parents. Unless it is the couple
+        already shown, the family the home person descends from comes first.
         """
         self.selection_timer = None
+        if family_handle != self.family_handle:
+            person = self.dbstate.db.get_person_from_handle(handle)
+            family_handle = self._get_direct_family(person) or family_handle
         if parent_family:
             self.parent_families[handle] = parent_family
         self._show_person(handle, family_handle)
