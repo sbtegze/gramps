@@ -382,6 +382,7 @@ gramps/gen/merge/mergeplacequery.py
 gramps/gen/merge/mergerepositoryquery.py
 gramps/gen/merge/mergesourcequery.py
 gramps/gen/merge/test/merge_ref_test.py
+gramps/gen/merge/personcomparison.py
 gramps/gen/mime/_pythonmime.py
 gramps/gen/mime/_winmime.py
 gramps/gen/plug/_gramplet.py
@@ -556,7 +557,6 @@ gramps/gui/glade/mergeevent.glade
 gramps/gui/glade/mergefamily.glade
 gramps/gui/glade/mergemedia.glade
 gramps/gui/glade/mergenote.glade
-gramps/gui/glade/mergeperson.glade
 gramps/gui/glade/mergeplace.glade
 gramps/gui/glade/mergerepository.glade
 gramps/gui/glade/mergesource.glade

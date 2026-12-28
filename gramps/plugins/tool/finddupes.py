@@ -628,7 +628,6 @@ class DuplicatePeopleToolMatches(ManagedWindow):
             self.p1,
             self.p2,
             self.on_update,
-            True,
         )
 
     def on_update(self):

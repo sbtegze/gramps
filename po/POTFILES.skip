@@ -210,6 +210,10 @@ gramps/gen/lib/test/styledtext_test.py
 #
 gramps/gen/merge/__init__.py
 #
+# gen/merge/test
+#
+gramps/gen/merge/test/personcomparison_test.py
+#
 # gen mime API
 #
 gramps/gen/mime/__init__.py
@@ -437,6 +441,11 @@ gramps/gui/logger/test/rotate_handler_test.py
 # gui.merge package
 #
 gramps/gui/merge/__init__.py
+#
+# gui.merge.test package
+#
+gramps/gui/merge/test/__init__.py
+gramps/gui/merge/test/mergeperson_test.py
 #
 # gui.plug package
 #

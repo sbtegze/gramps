@@ -25,12 +25,21 @@ Provide merge capabilities for persons.
 
 # -------------------------------------------------------------------------
 #
+# Python modules
+#
+# -------------------------------------------------------------------------
+from collections.abc import Collection
+
+# -------------------------------------------------------------------------
+#
 # Gramps modules
 #
 # -------------------------------------------------------------------------
 from ..db import DbTxn
 from ..const import GRAMPS_LOCALE as glocale
 from ..errors import MergeError
+from ..lib import Person
+from ..types import EventHandle, FamilyHandle
 
 _ = glocale.translation.sgettext
 
@@ -49,6 +58,8 @@ class MergePersonQuery:
         self.database = database
         self.phoenix = phoenix
         self.titanic = titanic
+        self.dropped_events: set[EventHandle] = set()
+        self.dropped_families: list[tuple[Person, FamilyHandle]] = []
         if self.check_for_spouse(self.phoenix, self.titanic):
             raise MergeError(
                 _(
@@ -65,6 +76,75 @@ class MergePersonQuery:
                     "nship between them."
                 )
             )
+
+    def drop_items(
+        self, person: Person, list_name: str, indexes: Collection[int]
+    ) -> None:
+        """
+        Leave some items of one of the persons out of the merged person. This
+        has to be called before :meth:`execute`, at most once for each list.
+
+        An event left out is deleted, unless something else refers to it. If a
+        family is left out, the person is removed from the family.
+
+        :param person: The phoenix or the titanic.
+        :type person: Person
+        :param list_name: The attribute of the person that holds the list, for
+                          example ``event_ref_list``.
+        :type list_name: str
+        :param indexes: The positions of the items in the list.
+        :type indexes: Collection[int]
+        """
+        items = getattr(person, list_name)
+        dropped = [item for idx, item in enumerate(items) if idx in indexes]
+        kept = [item for idx, item in enumerate(items) if idx not in indexes]
+        if list_name == "event_ref_list":
+            birth_ref = person.get_birth_ref()
+            death_ref = person.get_death_ref()
+            person.birth_ref_index = person.death_ref_index = -1
+            for idx, event_ref in enumerate(kept):
+                if event_ref is birth_ref:
+                    person.birth_ref_index = idx
+                if event_ref is death_ref:
+                    person.death_ref_index = idx
+            self.dropped_events.update(event_ref.ref for event_ref in dropped)
+        elif list_name in ("family_list", "parent_family_list"):
+            self.dropped_families.extend((person, handle) for handle in dropped)
+        setattr(person, list_name, kept)
+
+    def __leave_families(self, trans: DbTxn) -> None:
+        """
+        Remove the persons from the families that were left out. A family that
+        becomes empty is deleted.
+
+        :param trans: The transaction to use.
+        :type trans: DbTxn
+        """
+        for person, family_handle in self.dropped_families:
+            family = self.database.get_family_from_handle(family_handle)
+            family.remove_handle_references("Person", [person.get_handle()])
+            if (
+                family.get_father_handle()
+                or family.get_mother_handle()
+                or family.get_child_ref_list()
+            ):
+                self.database.commit_family(family, trans)
+            else:
+                for relative in (self.phoenix, self.titanic):
+                    relative.remove_handle_references("Family", [family_handle])
+                self.database.remove_family_relationships(family_handle, trans)
+                trans.set_description(_("Merge Person"))
+
+    def __remove_dropped_events(self, trans: DbTxn) -> None:
+        """
+        Delete the events that were left out if nothing refers to them.
+
+        :param trans: The transaction to use.
+        :type trans: DbTxn
+        """
+        for handle in self.dropped_events:
+            if not any(self.database.find_backlink_handles(handle)):
+                self.database.remove_event(handle, trans)
 
     def check_for_spouse(self, person1, person2):
         """Return if person1 and person2 are spouses of eachother."""
@@ -146,6 +226,7 @@ class MergePersonQuery:
         new_handle = self.phoenix.get_handle()
         old_handle = self.titanic.get_handle()
 
+        self.__leave_families(trans)
         self.phoenix.merge(self.titanic)
         self.database.commit_person(self.phoenix, trans)
 
@@ -205,4 +286,5 @@ class MergePersonQuery:
             self.database.set_default_person_handle(self.phoenix.get_handle())
 
         self.database.remove_person(old_handle, trans)
+        self.__remove_dropped_events(trans)
         return family_merge_ok
