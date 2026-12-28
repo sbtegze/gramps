@@ -1,7 +1,7 @@
 register(
     GRAMPLET,
     id="Person Siblings",
-    name=_("Relatives", "gramplet"),
+    name=_("Extended family"),
     description=_(
         "Gramplet showing the parents, spouses, children, siblings, cousins, aunts, "
         "uncles, nephews and nieces of a person"
@@ -13,6 +13,6 @@ register(
     authors=["sbtegze"],
     height=200,
     gramplet="PersonSiblings",
-    gramplet_title=_("Relatives", "gramplet"),
+    gramplet_title=_("Extended family"),
     navtypes=["Person"],
 )

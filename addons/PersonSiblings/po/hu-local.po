@@ -1,4 +1,4 @@
-# Hungarian translation of the Relatives gramplet addon
+# Hungarian translation of the Extended family gramplet addon
 msgid ""
 msgstr ""
 "Language: hu\n"
@@ -28,9 +28,8 @@ msgstr "Mostohaanya"
 msgid "Step-parent"
 msgstr "Mostohaszülő"
 
-msgctxt "gramplet"
-msgid "Relatives"
-msgstr "Rokonok"
+msgid "Extended family"
+msgstr "Kiterjesztett család"
 
 msgid "Uncle"
 msgstr "Nagybácsi"

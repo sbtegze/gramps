@@ -18,7 +18,7 @@
 #
 
 """
-Tests for the Relatives gramplet.
+Tests for the Extended family gramplet.
 """
 
 # -------------------------------------------------------------------------
