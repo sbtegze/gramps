@@ -32,7 +32,13 @@ def get_git_revision():
     stdout = ""
     command = ["git", "log", "-1", "--format=%h"]
     try:
-        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            # Do not flash a console window on Windows
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
         stdout, stderr = proc.communicate()
     except OSError:
         return ""  # subprocess failed
