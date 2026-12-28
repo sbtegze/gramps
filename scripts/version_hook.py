@@ -38,4 +38,6 @@ class GrampsMetaDataHook(MetadataHookInterface):
         version_file = os.path.join(self.root, "gramps", "version.py")
         version_info = {}
         exec(open(version_file).read(), version_info)
-        metadata["version"] = version_info["VERSION"].replace("-", ".")
+        # A custom mark is only valid in a package version after a "+"
+        version = version_info["VERSION"].replace("-sbtegze", "+sbtegze")
+        metadata["version"] = version.replace("-", ".")

@@ -21,4 +21,6 @@ DEV_VERSION = True
 VERSION_TUPLE = (6, 1, 0)
 VERSION_QUALIFIER = "-beta2"
 VERSION = ".".join(map(str, VERSION_TUPLE)) + VERSION_QUALIFIER
+# Marks the customized version
+VERSION += "-sbtegze"
 major_version = "%s.%s" % (VERSION_TUPLE[0], VERSION_TUPLE[1])
