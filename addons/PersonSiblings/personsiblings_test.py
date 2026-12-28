@@ -203,9 +203,7 @@ class TestPersonSiblings(unittest.TestCase):
         self.family(father, self.person("W"), self.person("A"))
         self.family(father, mother, child, self.person("B"))
         self.family(None, mother, self.person("D"))
-        self.assertEqual(
-            self.siblings(child), [("B", False), ("A", True), ("D", True)]
-        )
+        self.assertEqual(self.siblings(child), [("B", False), ("A", True), ("D", True)])
 
     def test_children_of_stepfather_are_left_out(self) -> None:
         """
