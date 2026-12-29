@@ -41,6 +41,7 @@ from typing import Any
 # -------------------------------------------------------------------------
 from gi.repository import Gtk
 from gi.repository import Gdk
+from gi.repository import GLib
 from gi.repository.GLib import markup_escape_text
 
 # -------------------------------------------------------------------------
@@ -190,13 +191,16 @@ class EditPerson(EditPrimary):
         else:
             event_refs.append(ref)
 
-    def _add_missing_events(self) -> None:
+    def _add_missing_events(self) -> bool:
         """
         Make sure the person has a birth event and, unless probably alive,
         death, cause of death and burial events.
 
         For an existing person the result is saved immediately. For a new
         person the events are removed again if the editor is cancelled.
+
+        :returns: Whether any event was added.
+        :rtype: bool
         """
         present = set()
         for ref in self.obj.get_primary_event_ref_list():
@@ -217,9 +221,12 @@ class EditPerson(EditPrimary):
         if not alive:
             wanted += death_types
 
+        # an event that was added once and removed by the user stays removed
+        present |= self.auto_types
         missing = [etype for etype in wanted if etype not in present]
         if not missing:
-            return
+            return False
+        self.auto_types.update(missing)
 
         with DbTxn(_("Add Event"), self.db) as trans:
             for etype in missing:
@@ -235,6 +242,29 @@ class EditPerson(EditPrimary):
                 self.db.commit_person(self.obj, trans)
         if not self.added:
             self.original = self.get_from_handle(self.obj.handle)
+        return True
+
+    def cb_event_changed(self, handles: list[EventHandle]) -> None:
+        """
+        Check a new person for missing events once the change of an event is
+        complete.
+        """
+        if self.added and config.get("behavior.add-missing-events"):
+            GLib.idle_add(self.cb_update_missing_events, handles)
+
+    def cb_update_missing_events(self, handles: list[EventHandle]) -> bool:
+        """
+        Add the events that became expected by a change to the events of a new
+        person, for example the death after entering an early birth date.
+        """
+        if self.db is None:  # closed in the meantime
+            return GLib.SOURCE_REMOVE
+        own_handles = {ref.ref for ref in self.obj.get_event_ref_list()}
+        if not own_handles.isdisjoint(handles):
+            self.db.set_birth_death_index(self.obj)
+            if self._add_missing_events():
+                self.event_list.rebuild_callback()
+        return GLib.SOURCE_REMOVE
 
     def _sort_events(self, person: Person) -> None:
         """
@@ -297,6 +327,7 @@ class EditPerson(EditPrimary):
             self.obj.handle = create_id()
 
         self.auto_events: dict[EventHandle, Any] = {}
+        self.auto_types: set[int] = set()
         if config.get("behavior.add-missing-events") and not self.db.readonly:
             self._add_missing_events()
 
@@ -388,6 +419,8 @@ class EditPerson(EditPrimary):
         self._add_db_signal("family-update", self.family_change)
         self._add_db_signal("family-add", self.family_change)
         self._add_db_signal("event-rebuild", self.event_updated)
+        self._add_db_signal("event-add", self.cb_event_changed)
+        self._add_db_signal("event-update", self.cb_event_changed)
 
     def family_change(self, handle_list=[]):
         """

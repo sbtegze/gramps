@@ -400,6 +400,96 @@ class TestMissingEvents(EditPersonTestCase):
         editor._do_close()
         self.assertEqual(self.db.get_number_of_events(), 0)
 
+    def enter_birth(self, editor: EditPerson, year: int) -> None:
+        """
+        Enter the year of the birth added to a new person.
+        """
+        (handle,) = [
+            ref.ref
+            for ref in editor.obj.get_event_ref_list()
+            if self.db.get_event_from_handle(ref.ref).get_type() == BIRTH
+        ]
+        event = self.db.get_event_from_handle(handle)
+        event.set_date_object(Date(year))
+        with DbTxn("test", self.db) as trans:
+            self.db.commit_event(event, trans)
+        self.run_idle()
+
+    @staticmethod
+    def run_idle() -> None:
+        """
+        Run the pending callbacks.
+        """
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+
+    def test_new_person_early_birth(self) -> None:
+        """
+        The other events appear after entering an early birth date.
+        """
+        editor = self.open()
+        self.enter_birth(editor, THIS_YEAR - 120)
+        self.assertEqual(self.types(editor.obj), [BIRTH, DEATH, CAUSE, BURIAL])
+        self.assertEqual(len(list(editor.event_list.model[0].iterchildren())), 4)
+        editor.save()
+        (person,) = self.db.iter_people()
+        self.assertEqual(self.types(person), [BIRTH, DEATH, CAUSE, BURIAL])
+        self.assertEqual((person.birth_ref_index, person.death_ref_index), (0, 1))
+
+    def test_new_person_early_birth_cancelled(self) -> None:
+        """
+        The events added later are removed too if the person is not saved.
+        """
+        editor = self.open()
+        self.enter_birth(editor, 1800)
+        self.assertEqual(self.db.get_number_of_events(), 4)
+        editor._do_close()
+        self.assertEqual(self.db.get_number_of_events(), 0)
+
+    def test_new_person_recent_birth(self) -> None:
+        """
+        Nothing is added after entering the birth of a living person.
+        """
+        editor = self.open()
+        self.enter_birth(editor, THIS_YEAR - 40)
+        self.assertEqual(self.types(editor.obj), [BIRTH])
+        editor._do_close()
+
+    def test_new_person_removed_event_stays_removed(self) -> None:
+        """
+        An added event removed by the user is not added again.
+        """
+        editor = self.open()
+        self.enter_birth(editor, 1800)
+        del editor.obj.get_event_ref_list()[-1]
+        self.enter_birth(editor, 1801)
+        self.assertEqual(self.types(editor.obj), [BIRTH, DEATH, CAUSE])
+        editor._do_close()
+
+    def test_new_person_other_event_changed(self) -> None:
+        """
+        The event of somebody else does not matter.
+        """
+        editor = self.open()
+        handle = self.make_person((BIRTH, 1800))
+        self.run_idle()
+        self.assertEqual(self.types(editor.obj), [BIRTH])
+        self.assertEqual(self.open_stored(handle), [BIRTH, DEATH, CAUSE, BURIAL])
+        self.run_idle()
+        self.assertEqual(self.types(editor.obj), [BIRTH])
+        editor._do_close()
+
+    def test_new_person_closed_before_update(self) -> None:
+        """
+        Closing the editor right after a change adds nothing.
+        """
+        editor = self.open()
+        handle = editor.obj.get_event_ref_list()[0].ref
+        editor.cb_event_changed([handle])
+        editor._do_close()
+        self.run_idle()
+        self.assertEqual(self.db.get_number_of_events(), 0)
+
     def test_new_person_saved(self) -> None:
         """
         The events of a new person are kept if it is saved.
