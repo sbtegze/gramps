@@ -44,6 +44,7 @@ from urllib.parse import quote, urlencode
 from gi.repository import Gdk
 from gi.repository import GdkPixbuf
 from gi.repository import GLib
+from gi.repository import GObject
 from gi.repository import Gtk
 from gi.repository import Pango
 
@@ -62,6 +63,8 @@ from gramps.gen.dbstate import DbState
 from gramps.gen.display.name import displayer as name_displayer
 from gramps.gen.display.place import displayer as place_displayer
 from gramps.gen.errors import DatabaseError, WindowActiveError
+from gramps.gen.fs.search import person_id_from_text
+from gramps.gen.fs.utils.linking import link_gramps_fs_id
 from gramps.gen.lib import (
     ChildRef,
     ChildRefType,
@@ -111,7 +114,7 @@ _LINE_SPACING = 8
 _ROW_SPACING = 4
 _PADDING = 16
 _FADED = 0.5
-_COLUMN_WIDTH = 320
+_COLUMN_WIDTH = 480
 _CHILDREN_HEIGHT = 150
 _PHOTO_WIDTH = 64
 # photos are loaded in at most this height, enough for high resolution screens
@@ -456,6 +459,8 @@ class ChildColumns(Gtk.Box):
         if layout == self.layout:
             return False
         self.layout = layout
+        toplevel = self.get_toplevel()
+        focus = toplevel.get_focus() if toplevel.is_toplevel() else None
         for line in self.lines:
             line.get_parent().remove(line)
         while len(self.columns) > count:
@@ -466,6 +471,9 @@ class ChildColumns(Gtk.Box):
         for column, length in zip(self.columns, layout):
             for line in islice(lines, length):
                 column.pack_start(line, False, False, 0)
+        if focus and focus.is_ancestor(self):
+            # moving a field takes the focus from it
+            toplevel.set_focus(focus)
         return False
 
 
@@ -582,6 +590,9 @@ class CoupleView(NavigationView):
         ("interface.couple-number-children", True),
         ("interface.couple-familysearch", False),
         ("interface.couple-familysearch-person", False),
+        ("interface.couple-familysearch-entry", False),
+        # 0: a click selects and a double click edits, 1: a double click selects
+        ("interface.couple-click", 0),
     )
 
     def __init__(
@@ -612,6 +623,7 @@ class CoupleView(NavigationView):
         # the parent family chosen of a person
         self.parent_families: dict[PersonHandle, FamilyHandle] = {}
         self.shown_handle = None
+        self.selection_timer: int | None = None  # waiting for a second click
         self.couple: _Couple = (None, None)
         self.person_action: ActionGroup | None = None
         self.order_action: ActionGroup | None = None
@@ -620,6 +632,8 @@ class CoupleView(NavigationView):
         self.partner_cards: list[Gtk.Widget] = []
         self.parent_cards: list[list[Gtk.Widget]] = []
         self.child_cards: list[Gtk.Widget] = []
+        # fields to enter a FamilySearch ID, and the persons they belong to
+        self.id_entries: dict[Gtk.Entry, PersonHandle] = {}
         self.detail_titles = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
 
     def _connect_db_signals(self) -> None:
@@ -665,11 +679,31 @@ class CoupleView(NavigationView):
             1,
             "interface.couple-familysearch",
         )
-        configdialog.add_checkbox(
+        person_button = configdialog.add_checkbox(
             grid,
-            _("Show the FS person button"),
+            _("Show the FamilySearch person button"),
             2,
             "interface.couple-familysearch-person",
+        )
+        quick_entry = configdialog.add_checkbox(
+            grid,
+            _("Quick entry of the FamilySearch ID"),
+            3,
+            "interface.couple-familysearch-entry",
+        )
+        # the ID is entered in the place of the button
+        person_button.bind_property(
+            "active", quick_entry, "sensitive", GObject.BindingFlags.SYNC_CREATE
+        )
+        configdialog.add_combo(
+            grid,
+            _("Mouse clicks"),
+            4,
+            "interface.couple-click",
+            (
+                (0, _("Single click selects, double click edits")),
+                (1, _("Double click selects")),
+            ),
         )
         return _("Layout"), grid
 
@@ -710,6 +744,11 @@ class CoupleView(NavigationView):
         self.scroll = Gtk.ScrolledWindow()
         self.scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         self.scroll.add(self.canvas)
+        # sees a click before the widget that is clicked
+        self.click_gesture = Gtk.GestureMultiPress(
+            widget=self.scroll, propagation_phase=Gtk.PropagationPhase.CAPTURE
+        )
+        self.click_gesture.connect("pressed", self.cb_view_pressed)
         return self.scroll
 
     additional_ui = [  # Defines the UI string for UIManager
@@ -954,6 +993,7 @@ class CoupleView(NavigationView):
         """
         Show the given person.
         """
+        self._leave_id_entry()
         self.change_active(handle)
         self.build_tree()
 
@@ -986,6 +1026,9 @@ class CoupleView(NavigationView):
         """
         Rebuild the display for the active person.
         """
+        self._cancel_selection()
+        edited = self._get_edited_id()
+        self.id_entries = {}
         handle = self.get_active()
         database = self.dbstate.db
         for child in self.canvas.get_children():
@@ -1038,6 +1081,8 @@ class CoupleView(NavigationView):
         children = get_children(database, family, couple)
         self.canvas.attach(self._build_children(children, couple), 0, 3, 2, 1)
         self.canvas.show_all()
+        if edited:
+            self._restore_edited_id(*edited)
         self.uistate.modify_statusbar(self.dbstate)
 
     def _get_title(
@@ -1562,13 +1607,72 @@ class CoupleView(NavigationView):
             button = self._build_button(_SEARCH, _("Search on FamilySearch"))
             button.connect("clicked", self.cb_search_person, person.get_handle())
             box.pack_start(button, False, False, 0)
-        fsid = get_familysearch_id(person)
-        if fsid and self._config.get("interface.couple-familysearch-person"):
-            tooltip = _("Open the person on FamilySearch")
-            button = self._build_button("", tooltip, fsid)
-            button.connect("clicked", self.cb_open_person, fsid)
-            box.pack_start(button, False, False, 0)
+        if self._config.get("interface.couple-familysearch-person"):
+            fsid = get_familysearch_id(person)
+            if fsid:
+                tooltip = _("Open the person on FamilySearch")
+                button = self._build_button("", tooltip, fsid)
+                button.connect("clicked", self.cb_open_person, fsid)
+                box.pack_start(button, False, False, 0)
+            elif (
+                self._config.get("interface.couple-familysearch-entry")
+                and not self.dbstate.db.readonly
+            ):
+                entry = self._build_id_entry(person.get_handle())
+                box.pack_start(entry, False, False, 0)
+        self._align_line(box.get_children())
         return box
+
+    def _build_id_entry(self, handle: PersonHandle) -> Gtk.Widget:
+        """
+        Return a small field to enter the FamilySearch ID of a person. It is only
+        an empty frame until it is clicked.
+        """
+        entry = Gtk.Entry(width_chars=8, max_width_chars=8, can_focus=False)
+        entry.set_tooltip_text(_("Enter the FamilySearch ID, such as ABCD-123"))
+        provider = Gtk.CssProvider()
+        # not higher than the text beside it
+        provider.load_from_data(
+            b"* { padding: 0 2px; margin: -1px 0 -3px; min-height: 0; font-size: smaller; }"
+        )
+        entry.get_style_context().add_provider(
+            provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+        entry.connect("button-press-event", self.cb_id_entry_pressed)
+        entry.connect("activate", lambda obj: self._leave_id_entry())
+        # unlike the focus-out event, not sent on switching to another window
+        entry.connect("notify::is-focus", self.cb_id_entry_left)
+        self.id_entries[entry] = handle
+        # a click on the field does not belong to the card around it
+        area = Gtk.EventBox(visible_window=False)
+        area.connect("button-press-event", lambda obj, event: True)
+        area.add(entry)
+        return area
+
+    @staticmethod
+    def _align_line(widgets: list[Gtk.Widget]) -> None:
+        """
+        Put the texts of a line on the baseline of the first one, and center the
+        icons on its capital letters. Gtk can not do this, because an event box
+        hides the baseline of its label, and icons are centered on the line.
+        """
+        capital = widgets[0].create_pango_layout("H").get_pixel_extents()[0].height
+        tops = []  # above the baseline
+        for widget in widgets:
+            widget.show_all()  # nothing hidden has a height
+            height = widget.get_preferred_height()[1]
+            label = widget
+            if isinstance(widget, Gtk.Bin):
+                label = widget.get_child()
+            if isinstance(label, Gtk.Label):
+                layout = label.get_layout()
+                border = (height - layout.get_pixel_size()[1]) // 2
+                tops.append(border + layout.get_baseline() // Pango.SCALE)
+            else:
+                tops.append((height + capital + 1) // 2)
+        for widget, top in zip(widgets, tops):
+            widget.set_valign(Gtk.Align.START)
+            widget.set_margin_top(max(tops) - top)
 
     def _build_bookmark(self, number: int, handle: PersonHandle) -> Gtk.Widget:
         """
@@ -1581,7 +1685,7 @@ class CoupleView(NavigationView):
         label.get_style_context().add_provider(
             provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         )
-        area = Gtk.EventBox(visible_window=False, valign=Gtk.Align.CENTER)
+        area = Gtk.EventBox(visible_window=False)
         shortcut = self.bookmarks.get_shortcut_label(number)
         area.set_tooltip_text("%s (%s)" % (_("Remove bookmark"), shortcut))
         area.add(label)
@@ -1593,7 +1697,7 @@ class CoupleView(NavigationView):
         """
         Return a small square in the color of a tag.
         """
-        square = Gtk.Box(valign=Gtk.Align.CENTER)
+        square = Gtk.Box()
         square.set_size_request(_TAG_SIZE, _TAG_SIZE)
         square.set_tooltip_text(tag.get_name())
         color = Gdk.RGBA()
@@ -1708,14 +1812,28 @@ class CoupleView(NavigationView):
         parent_family: FamilyHandle | None,
     ) -> bool:
         """
-        Select the person on a double click, or open the menu with the right
-        button.
+        Select or edit the person as set in the options, or open the menu with
+        the right button.
+
+        If a double click edits, the selection has to wait for the second click,
+        because it replaces the widgets.
         """
-        if (
-            event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS
-            and event.button == _LEFT_BUTTON
-        ):
-            self._select_person(handle, family_handle, parent_family)
+        double = event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS
+        if event.button == _LEFT_BUTTON:
+            selection = (handle, family_handle, parent_family)
+            if self._config.get("interface.couple-click"):
+                if double:
+                    self._select_person(*selection)
+                return double
+            self._cancel_selection()
+            if double:
+                self.cb_edit_person(obj, handle)
+            elif event.type == Gdk.EventType.BUTTON_PRESS:
+                self.selection_timer = GLib.timeout_add(
+                    Gtk.Settings.get_default().get_property("gtk-double-click-time"),
+                    self.cb_selection_timeout,
+                    *selection,
+                )
             return True
         if event.type == Gdk.EventType.BUTTON_PRESS and event.button == _RIGHT_BUTTON:
             person = self.dbstate.db.get_person_from_handle(handle)
@@ -1729,6 +1847,104 @@ class CoupleView(NavigationView):
             self.menu.popup_at_pointer(event)
             return True
         return False
+
+    def cb_selection_timeout(self, *selection: Any) -> bool:
+        """
+        Select a person, because there was no second click.
+        """
+        self.selection_timer = None
+        self._select_person(*selection)
+        return False
+
+    def _cancel_selection(self) -> None:
+        """
+        Forget a selection that is waiting for a second click.
+        """
+        if self.selection_timer:
+            GLib.source_remove(self.selection_timer)
+            self.selection_timer = None
+
+    def _get_edited_id(self) -> tuple[PersonHandle, str] | None:
+        """
+        Return the person whose FamilySearch ID is being entered, and the text.
+        """
+        for entry, handle in self.id_entries.items():
+            if entry.is_focus():
+                return handle, entry.get_text()
+        return None
+
+    def _restore_edited_id(self, handle: PersonHandle, text: str) -> None:
+        """
+        Continue entering a FamilySearch ID after the widgets are replaced.
+        """
+        for entry, owner in self.id_entries.items():
+            if owner == handle:
+                entry.set_can_focus(True)
+                entry.set_text(text)
+                entry.grab_focus_without_selecting()
+                entry.set_position(-1)
+                return
+
+    def _leave_id_entry(self) -> None:
+        """
+        Finish entering a FamilySearch ID.
+        """
+        if self._get_edited_id():
+            self.scroll.get_toplevel().set_focus(None)
+
+    def cb_view_pressed(
+        self, gesture: Gtk.Gesture, count: int, left: float, top: float
+    ) -> None:
+        """
+        Finish entering a FamilySearch ID on a click beside the field. The cards
+        do not take the focus from it.
+        """
+        for entry in self.id_entries:
+            if entry.is_focus():
+                x, y = self.scroll.translate_coordinates(entry, int(left), int(top))
+                size = entry.get_allocation()
+                if not (0 <= x < size.width and 0 <= y < size.height):
+                    self._leave_id_entry()
+                return
+
+    def cb_id_entry_pressed(self, entry: Gtk.Entry, event: Gdk.Event) -> bool:
+        """
+        Let a FamilySearch ID be entered in a field.
+        """
+        entry.set_can_focus(True)
+        return False
+
+    def cb_id_entry_left(self, entry: Gtk.Entry, param: GObject.ParamSpec) -> None:
+        """
+        Finish entering a FamilySearch ID. Storing it replaces the widgets, so
+        another field clicked has to get the focus first.
+        """
+        # a field that is being replaced is not in the list any more
+        if not entry.is_focus() and entry in self.id_entries:
+            handle = self.id_entries[entry]
+            GLib.idle_add(self._store_id, entry, handle, entry.get_text().strip())
+
+    def _store_id(self, entry: Gtk.Entry, handle: PersonHandle, text: str) -> None:
+        """
+        Add the FamilySearch ID entered to a person, or mark it if it is not
+        valid. The address of the page of the person is accepted, too.
+        """
+        if entry.is_focus():
+            # the children were only arranged again
+            return
+        fsid = person_id_from_text(text)
+        style = entry.get_style_context()
+        if text and not fsid:
+            style.add_class(Gtk.STYLE_CLASS_ERROR)
+        else:
+            style.remove_class(Gtk.STYLE_CLASS_ERROR)
+        database = self.dbstate.db
+        if not fsid or not database.has_person_handle(handle):
+            return
+        person = database.get_person_from_handle(handle)
+        name = name_displayer.display(person)
+        with DbTxn(_("Edit Person (%s)") % name, database):
+            link_gramps_fs_id(database, person, fsid)
 
     def cb_search_person(self, obj: Any, handle: PersonHandle) -> None:
         """

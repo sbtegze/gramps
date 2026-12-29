@@ -43,7 +43,9 @@ from urllib.parse import parse_qsl, urlsplit
 import cairo
 from gi.repository import Gdk
 from gi.repository import GdkPixbuf
+from gi.repository import GLib
 from gi.repository import Gtk
+from gi.repository import Pango
 
 # -------------------------------------------------------------------------
 #
@@ -697,6 +699,40 @@ class TestCoupleView(unittest.TestCase):
             self.assertEqual(self.texts(card)[2:], texts)
             self.assertEqual(card.get_preferred_height(), height)
 
+    def test_name_line_is_aligned(self) -> None:
+        """
+        The texts beside a name share its baseline, and the icons their center.
+        """
+        self.view.goto_handle(self.person("P"))
+        name, gramps_id, edit = self.widgets(
+            self.widgets(self.view.partner_cards[0].get_child().texts)[0]
+        )
+        for widget in (name, gramps_id, edit):
+            widget.set_margin_top(0)
+        tag = Tag()
+        tag.set_color("#4e9a06")
+        square = self.view._build_tag(tag)
+        fsid = self.view._build_button("", "", "ABCD-123")
+        self.view._align_line([name, gramps_id, square, edit, fsid])
+        baselines = []
+        for widget, label in (
+            (name, name),
+            (gramps_id, gramps_id.get_child()),
+            (fsid, fsid.get_child()),
+        ):
+            layout = label.get_layout()
+            height = widget.get_preferred_height()[1]  # with the margin
+            margin = widget.get_margin_top()
+            border = (height - margin - layout.get_pixel_size()[1]) // 2
+            baselines.append(margin + border + layout.get_baseline() // Pango.SCALE)
+        self.assertEqual(len(set(baselines)), 1)
+        centers = [
+            widget.get_margin_top() + widget.get_preferred_height()[1]
+            for widget in (square, edit)
+        ]
+        self.assertAlmostEqual(centers[0], centers[1], delta=1)
+        self.assertLess(centers[0], 2 * baselines[0])
+
     def test_parents_are_aligned(self) -> None:
         """
         Both mothers start at the same height, whatever is known of the fathers.
@@ -828,6 +864,77 @@ class TestCoupleView(unittest.TestCase):
                 for part in ("hu", "pt")
             ],
         )
+
+    def test_enter_familysearch_id(self) -> None:
+        """
+        A FamilySearch ID is stored when its field is left, if it is valid.
+        """
+        father, child, other = [self.person(name) for name in "FCO"]
+        self.family(father, None, child, other)
+        for name in ("entry", "person"):
+            self.assertEqual(self.view.id_entries, {})
+            option = "interface.couple-familysearch-" + name
+            self.view._config.set(option, True)
+            self.addCleanup(self.view._config.set, option, False)
+        self.view.goto_handle(father)
+        window = Gtk.OffscreenWindow()
+        window.add(self.view.scroll)
+        window.show_all()
+
+        def entry(handle: PersonHandle) -> Gtk.Entry:
+            """Return the field of a person."""
+            (found,) = [
+                entry
+                for entry, owner in self.view.id_entries.items()
+                if owner == handle
+            ]
+            return found
+
+        def enter(handle: PersonHandle, text: str) -> None:
+            """Enter a text in the field of a person."""
+            field = entry(handle)
+            self.view.cb_id_entry_pressed(field, None)
+            field.grab_focus()
+            field.set_text(text)
+
+        def stored(handle: PersonHandle) -> list[tuple[str, str, bool]]:
+            """Return the attributes of a person."""
+            while GLib.MainContext.default().iteration(False):
+                pass
+            attributes = self.db.get_person_from_handle(handle).get_attribute_list()
+            return [
+                (str(item.get_type()), item.get_value(), item.get_privacy())
+                for item in attributes
+            ]
+
+        self.assertEqual(len(self.view.id_entries), 3)
+        line = entry(child).get_parent().get_parent()
+        self.assertEqual(
+            line.get_preferred_height(),
+            self.widgets(line)[0].get_preferred_height(),
+        )
+        # invalid
+        enter(child, "ABCD")
+        entry(child).activate()
+        self.assertEqual(stored(child), [])
+        self.assertTrue(entry(child).get_style_context().has_class("error"))
+        # empty
+        enter(child, " ")
+        entry(child).activate()
+        self.assertEqual(stored(child), [])
+        self.assertFalse(entry(child).get_style_context().has_class("error"))
+        # going on with another field, which is kept when the view is redrawn
+        enter(child, " abcd-123 ")
+        enter(other, "EF")
+        self.assertEqual(stored(child), [("_FSFTID", "ABCD-123", True)])
+        self.assertNotIn(child, self.view.id_entries.values())
+        self.assertTrue(entry(other).is_focus())
+        self.assertEqual(entry(other).get_text(), "EF")
+        # going to another person
+        entry(other).set_text("EFGH-456")
+        self.view.goto_handle(child)
+        self.assertEqual(stored(other), [("_FSFTID", "EFGH-456", True)])
+        window.destroy()
 
     def test_search_terms(self) -> None:
         """
@@ -1149,8 +1256,10 @@ class TestCoupleView(unittest.TestCase):
     def test_double_click_selects(self) -> None:
         """
         A double click on a partner, parent or child selects the person, but a
-        single one or another button does not.
+        single one or another button does not, if set so.
         """
+        self.view._config.set("interface.couple-click", 1)
+        self.addCleanup(self.view._config.set, "interface.couple-click", 0)
         parent, person, wife, child = [self.person(name) for name in "PFWC"]
         self.family(parent, None, person)
         self.family(person, wife, child)
@@ -1172,6 +1281,45 @@ class TestCoupleView(unittest.TestCase):
                 pressed = cards()[index].emit("button-press-event", event)
                 self.assertEqual(pressed, expected == handle)
                 self.assertEqual(self.view.get_active(), expected)
+
+    def test_single_click_selects(self) -> None:
+        """
+        By default a double click edits a person, and a single one selects when
+        the time for a second click is over.
+        """
+        father, child = self.person("F"), self.person("C")
+        self.family(father, None, child)
+        self.view.goto_handle(father)
+
+        def press(kind: Gdk.EventType) -> bool:
+            event = Gdk.Event.new(kind)
+            event.button.button = 1
+            return self.view.child_cards[0].emit("button-press-event", event)
+
+        with (
+            patch("coupleview.EditPerson") as editor,
+            patch("coupleview.GLib") as glib,
+        ):
+            # the events of a double click
+            self.assertTrue(press(Gdk.EventType.BUTTON_PRESS))
+            self.assertTrue(press(Gdk.EventType.BUTTON_PRESS))
+            self.assertTrue(press(Gdk.EventType.DOUBLE_BUTTON_PRESS))
+            self.assertEqual(editor.call_args[0][3].get_handle(), child)
+            self.assertEqual(glib.source_remove.call_count, 2)
+            self.assertIsNone(self.view.selection_timer)
+            self.assertEqual(self.view.get_active(), father)
+            # a single click
+            press(Gdk.EventType.BUTTON_PRESS)
+            self.assertEqual(self.view.get_active(), father)
+            _, callback, *args = glib.timeout_add.call_args[0]
+            self.assertFalse(callback(*args))
+            self.assertEqual(self.view.get_active(), child)
+            editor.assert_called_once()
+            # rebuilding the view forgets a waiting selection
+            self.view.goto_handle(father)
+            press(Gdk.EventType.BUTTON_PRESS)
+            self.view.build_tree()
+            self.assertIsNone(self.view.selection_timer)
 
     def test_double_click_on_button(self) -> None:
         """

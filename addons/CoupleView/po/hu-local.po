@@ -25,8 +25,23 @@ msgstr "FamilySearch keresés gomb megjelenítése"
 msgid "Search on FamilySearch"
 msgstr "Keresés a FamilySearch oldalán"
 
-msgid "Show the FS person button"
-msgstr "FS személy gomb megjelenítése"
+msgid "Show the FamilySearch person button"
+msgstr "FamilySearch személy gomb megjelenítése"
 
 msgid "Open the person on FamilySearch"
 msgstr "Személy megnyitása a FamilySearch oldalán"
+
+msgid "Mouse clicks"
+msgstr "Egérkattintás működése"
+
+msgid "Single click selects, double click edits"
+msgstr "Szimpla kattintás vált, dupla kattintás szerkeszt"
+
+msgid "Double click selects"
+msgstr "Dupla kattintás vált"
+
+msgid "Quick entry of the FamilySearch ID"
+msgstr "FamilySearch azonosító gyors megadása"
+
+msgid "Enter the FamilySearch ID, such as ABCD-123"
+msgstr "FamilySearch azonosító megadása, például ABCD-123"
