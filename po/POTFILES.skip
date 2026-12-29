@@ -696,6 +696,11 @@ gramps/plugins/rel/rel_sv.py
 gramps/plugins/rel/rel_tr.py
 gramps/plugins/rel/rel_uk.py
 #
+# plugins/rel/test directory
+#
+gramps/plugins/rel/test/__init__.py
+gramps/plugins/rel/test/rel_hu_test.py
+#
 # plugins/sidebar directory
 #
 gramps/plugins/sidebar/__init__.py

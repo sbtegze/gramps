@@ -84,104 +84,167 @@ class RelationshipCalculator(gramps.gen.relationship.RelationshipCalculator):
         if level == 0:
             return ""
         elif level == 1:
-            return "szülei"
+            return "szülők"
         elif level == 2:
-            return "nagyszülei"
+            return "nagyszülők"
         elif level == 3:
-            return "dédszülei"
+            return "dédszülők"
         elif level == 4:
-            return "ükszülei"
+            return "ükszülők"
+        elif level == 5:
+            return "szépszülők"
+        elif level == 6:
+            return "ószülők"
         else:
-            return "%d. szülei" % level
+            return "%d. szülők" % level
+
+    def get_parent(self, level: int) -> str:
+        """
+        Return the name of an ancestor regardless of gender, e.g. "szülő".
+
+        :param level: The number of generations up to the ancestor.
+        :type level: int
+        :returns: The name of the ancestor.
+        :rtype: str
+        """
+        if level == 1:
+            return "szülő"
+        elif level == 2:
+            return "nagyszülő"
+        elif level == 3:
+            return "dédszülő"
+        elif level == 4:
+            return "ükszülő"
+        elif level == 5:
+            return "szépszülő"
+        elif level == 6:
+            return "ószülő"
+        else:
+            return "%d. ükszülő" % level
 
     def get_father(self, level):
         if level == 0:
             return ""
         elif level == 1:
-            return "apja"
+            return "apa"
         elif level == 2:
-            return "nagyapja"
+            return "nagyapa"
         elif level == 3:
-            return "dédapja"
+            return "dédapa"
         elif level == 4:
-            return "ükapja"
+            return "ükapa"
+        elif level == 5:
+            return "szépapa"
+        elif level == 6:
+            return "óapa"
         else:
-            return "%d. ükapja" % level
+            return "%d. ükapa" % level
 
     def get_mother(self, level):
         if level == 0:
             return ""
         elif level == 1:
-            return "anyja"
+            return "anya"
         elif level == 2:
-            return "nagyanyja"
+            return "nagyanya"
         elif level == 3:
-            return "dédanyja"
+            return "dédanya"
         elif level == 4:
-            return "ükanyja"
+            return "ükanya"
+        elif level == 5:
+            return "szépanya"
+        elif level == 6:
+            return "óanya"
         else:
-            return "%d. ükanyja" % level
+            return "%d. ükanya" % level
 
     def get_son(self, level):
         if level == 0:
             return ""
         elif level == 1:
-            return "fia"
+            return "fiú"
         elif level == 2:
-            return "unokája"
+            return "unoka"
         elif level == 3:
-            return "dédunokája"
+            return "dédunoka"
         elif level == 4:
-            return "ükunokája"
+            return "ükunoka"
         else:
-            return "%d. unokája" % level
+            return "%d. unoka" % level
 
     def get_daughter(self, level):
         if level == 0:
             return ""
         elif level == 1:
-            return "lánya"
-        elif level <= len([level]):
+            return "lány"
+        else:
             return self.get_son(level)
+
+    def get_descendant_of(self, relative: str, level: int, gender: int) -> str:
+        """
+        Return the name of a descendant of a relative, e.g. "testvér unokája".
+
+        :param relative: The name of the relative.
+        :type relative: str
+        :param level: The number of generations down from the relative.
+        :type level: int
+        :param gender: The gender of the descendant.
+        :type gender: int
+        :returns: The name of the descendant.
+        :rtype: str
+        """
+        if level > 1:
+            # "unoka" -> "unokája"
+            descendant = self.get_son(level)[:-1] + "ája"
+        elif gender == Person.MALE:
+            descendant = "fia"
+        else:
+            descendant = "lánya"
+        return "%s %s" % (relative, descendant)
 
     def get_uncle(self, level):
         if level == 0:
             return ""
         elif level == 1:
-            return "testvére"
+            return "testvér"
         elif level == 2:
-            return "nagybátyja"
+            return "nagybácsi"
         else:
-            return "%d. nagybátyja" % level
+            return "%s testvére" % self.get_parent(level - 1)
 
     def get_aunt(self, level):
         if level == 0:
             return ""
         elif level == 1:
-            return "testvére"
+            return "testvér"
         elif level == 2:
-            return "nagynénje"
+            return "nagynéni"
         else:
-            return "%d. nagynénje" % level
+            return "%s testvére" % self.get_parent(level - 1)
 
     def get_nephew(self, level):
         if level == 0:
             return ""
         elif level == 1:
-            return "unokája"
+            return "unokaöcs"
         else:
-            return "%d. unokája" % level
+            return self.get_descendant_of("testvér", level, Person.MALE)
 
     def get_niece(self, level):
-        return self.get_nephew(level)
+        if level == 1:
+            return "unokahúg"
+        else:
+            return self.get_nephew(level)
 
     def get_male_cousin(self, level):
         if level == 0:
             return ""
         elif level == 1:
-            return "unokatestvére"
+            return "unokatestvér"
+        elif level < len(_level):
+            return "%sunokatestvér" % _level[level]
         else:
-            return "%d. unokatestvére" % level
+            return "%d. unokatestvér" % level
 
     def get_female_cousin(self, level):
         return self.get_male_cousin(level)
@@ -198,19 +261,19 @@ class RelationshipCalculator(gramps.gen.relationship.RelationshipCalculator):
 
     def get_age_brother(self, level):
         if level == 0:
-            return "testvére"
+            return "testvér"
         elif level == 1:
-            return "öccse"
+            return "öcs"
         else:
-            return "bátyja"
+            return "báty"
 
     def get_age_sister(self, level):
         if level == 0:
-            return "testvére"
+            return "testvér"
         elif level == 1:
-            return "húga"
+            return "húg"
         else:
-            return "nővére"
+            return "nővér"
 
     # ---------------------------------------------
     #
@@ -281,27 +344,27 @@ class RelationshipCalculator(gramps.gen.relationship.RelationshipCalculator):
         if in_law_a or in_law_a:
             if firstRel == 0 and secondRel == 0:
                 if other_person == Person.MALE:
-                    return ("apósa", "")
+                    return ("após", "")
                 elif other_person == Person.FEMALE:
-                    return ("anyósa", "")
+                    return ("anyós", "")
                 else:
-                    return ("apósa vagy anyósa", "")
+                    return ("após vagy anyós", "")
 
             elif secondRel == 0:
                 if orig_person == Person.MALE:
-                    return ("veje", "")
+                    return ("vő", "")
                 elif orig_person == Person.FEMALE:
-                    return ("menye", "")
+                    return ("meny", "")
                 else:
-                    return ("veje vagy menye", "")
+                    return ("vő vagy meny", "")
 
             elif firstRel == 1:
                 if other_person == Person.MALE:
-                    return ("sógora", "")
+                    return ("sógor", "")
                 elif other_person == Person.FEMALE:
-                    return ("sógornője", "")
+                    return ("sógornő", "")
                 else:
-                    return ("sógora vagy sógornője", "")
+                    return ("sógor vagy sógornő", "")
 
         if firstRel == 0:
             if secondRel == 0:
@@ -346,10 +409,20 @@ class RelationshipCalculator(gramps.gen.relationship.RelationshipCalculator):
                 return (self.get_niece(firstRel - 1), common)
 
         else:
+            # In Hungarian only persons of the same generation are cousins.
+            level = min(firstRel, secondRel) - 1
             if other_person == Person.MALE:
-                return (self.get_male_cousin(firstRel - 1), common)
+                cousin = self.get_male_cousin(level)
             else:
-                return (self.get_female_cousin(firstRel - 1), common)
+                cousin = self.get_female_cousin(level)
+            if secondRel > firstRel:
+                parent = self.get_parent(secondRel - firstRel)
+                return ("%s %se" % (parent, cousin), common)
+            elif firstRel > secondRel:
+                level = firstRel - secondRel
+                return (self.get_descendant_of(cousin, level, other_person), common)
+            else:
+                return (cousin, common)
 
     def get_single_relationship_string(
         self,

@@ -35615,7 +35615,7 @@ msgstr "%(person)s és %(active_person)s ugyanaz a személy."
 #: ../gramps/plugins/tool/relcalc.py:221
 #, python-format
 msgid "%(person)s is the %(relationship)s of %(active_person)s."
-msgstr "%(active_person)s %(relationship)s-ja %(person)s."
+msgstr "%(person)s rokonsága %(active_person)s személlyel: %(relationship)s."
 
 #: ../gramps/plugins/quickview/all_relations.py:114
 #, python-format
