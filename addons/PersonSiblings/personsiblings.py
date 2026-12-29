@@ -52,6 +52,7 @@ from gramps.gen.lib import (
     FamilyRelType,
     Person,
 )
+from gramps.gen.plug.menu import BooleanListOption
 from gramps.gen.plug.report.utils import find_spouse
 from gramps.gen.types import PersonHandle
 from gramps.gen.utils.db import (
@@ -74,6 +75,24 @@ _ = _trans.gettext
 NO_DATE = "9" * 12
 NO_DIFFERENCE = 10**9
 
+# The groups of relatives which can be hidden. The keys are saved.
+GROUPS = {
+    "parents": _("Parents"),
+    "step-parents": _("Step-parents"),
+    "spouses": _("Spouses and partners"),
+    "children": _("Children"),
+    "stepchildren": _("Stepchildren"),
+    "siblings": _("Siblings"),
+    "half-siblings": _("Half-siblings"),
+    "step-siblings": _("Step-siblings"),
+    "siblings-in-law": _("Siblings-in-law"),
+    "aunts": _("Uncles and aunts"),
+    "nephews": _("Nephews and nieces"),
+    "first cousins": _("First cousins"),
+    "second cousins": _("Second cousins"),
+    "third cousins": _("Third cousins"),
+}
+
 
 # -------------------------------------------------------------------------
 #
@@ -83,9 +102,38 @@ NO_DIFFERENCE = 10**9
 class PersonSiblings(Children):
     """
     Displays the parents, spouses, children and siblings of a person, including
-    the step-parents, half-siblings and step-siblings, and the aunts, uncles,
-    nephews, nieces and cousins up to the third degree.
+    the step-parents, half-siblings and step-siblings, and the siblings-in-law,
+    aunts, uncles, nephews, nieces and cousins up to the third degree.
     """
+
+    hidden: frozenset[str] = frozenset()
+
+    def on_load(self) -> None:
+        """
+        Load the hidden groups. Those are saved instead of the visible ones, so
+        that a group added later is visible.
+        """
+        self.hidden = frozenset(self.gui.data)
+
+    def build_options(self) -> None:
+        """
+        Build the check boxes of the groups for the configuration dialog.
+        """
+        option = BooleanListOption(_("Relatives shown"))
+        for group, label in GROUPS.items():
+            option.add_button(label, group not in self.hidden)
+        self.add_option(option)
+
+    def save_update_options(self, obj: Gtk.Widget) -> None:
+        """
+        Save the hidden groups and refresh the list.
+        """
+        values = self.get_option(_("Relatives shown")).get_value().split(",")
+        self.gui.data = [
+            group for group, value in zip(GROUPS, values) if value != "True"
+        ]
+        self.hidden = frozenset(self.gui.data)
+        self.update()
 
     def build_gui(self) -> Gtk.Widget:
         """
@@ -116,7 +164,7 @@ class PersonSiblings(Children):
         ]
         self.model = ListModel(top, titles, right_click=self.cb_right_click)
         top.connect("row-activated", self.cb_row_activated)
-        self.model.model.set_sort_column_id(7, Gtk.SortType.ASCENDING)
+        self.model.model.set_sort_column_id(3, Gtk.SortType.ASCENDING)
         return top
 
     def cb_row_activated(
@@ -179,7 +227,7 @@ class PersonSiblings(Children):
         """
         Yield the relatives as (handle, rank, relationship) tuples, the closest
         ones first. Somebody related in several ways is only returned with the
-        closest relationship.
+        closest relationship, and not at all if that group is hidden.
         """
         if active_person is None:
             return
@@ -191,10 +239,11 @@ class PersonSiblings(Children):
         seen.difference_update(generations[1])
 
         partners = self.get_partners(active_person)
-        spouses = [handle for handle, married in partners.items() if married]
+        spouses = self.get_spouses(generations[0])
         siblings = self.get_siblings(active_person)
         half_siblings = [handle for handle, half in siblings.items() if half]
         full_siblings = [handle for handle, half in siblings.items() if not half]
+        in_laws = self.get_all_siblings(spouses) + self.get_spouses(siblings)
         aunts = self.get_all_siblings(generations[1])
         nephews = self.get_descendants(siblings, 1)
         cousins = [
@@ -202,31 +251,55 @@ class PersonSiblings(Children):
             self.get_descendants(self.get_all_siblings(generations[2]), 2),
             self.get_descendants(self.get_all_siblings(generations[3]), 3),
         ]
-        groups: list[tuple[Iterable[PersonHandle], tuple[str, ...]]] = [
-            (generations[1], (_("Father"), _("Mother"), _("Parent"))),
+        groups: list[tuple[str, Iterable[PersonHandle], tuple[str, ...]]] = [
+            ("parents", generations[1], (_("Father"), _("Mother"), _("Parent"))),
             (
+                "step-parents",
                 self.get_step_parents(active_person),
                 (_("Stepfather"), _("Stepmother"), _("Step-parent")),
             ),
-            (spouses, (_("Husband"), _("Wife"), _("Spouse"))),
-            (partners, (_("Partner"),) * 3),
-            (self.get_descendants(generations[0], 1), (_("Child"),) * 3),
+            ("spouses", spouses, (_("Husband"), _("Wife"), _("Spouse"))),
+            ("spouses", partners, (_("Partner"),) * 3),
+            (
+                "children",
+                self.get_descendants(generations[0], 1),
+                (_("Child"),) * 3,
+            ),
             # the own children have been returned before
-            (self.get_family_children(active_person), (_("Stepchild"),) * 3),
-            (full_siblings, (_("Sibling"),) * 3),
-            (half_siblings, (_("Half-sibling"),) * 3),
-            (self.get_step_siblings(active_person), (_("Step-sibling"),) * 3),
-            (aunts, (_("Uncle"), _("Aunt"), _("Uncle or aunt"))),
-            (nephews, (_("Nephew"), _("Niece"), _("Nephew or niece"))),
-            (cousins[0], (_("First cousin"),) * 3),
-            (cousins[1], (_("Second cousin"),) * 3),
-            (cousins[2], (_("Third cousin"),) * 3),
+            (
+                "stepchildren",
+                self.get_family_children(active_person),
+                (_("Stepchild"),) * 3,
+            ),
+            ("siblings", full_siblings, (_("Sibling"),) * 3),
+            ("half-siblings", half_siblings, (_("Half-sibling"),) * 3),
+            (
+                "step-siblings",
+                self.get_step_siblings(active_person),
+                (_("Step-sibling"),) * 3,
+            ),
+            (
+                "siblings-in-law",
+                in_laws,
+                (
+                    _("Brother-in-law"),
+                    _("Sister-in-law"),
+                    _("Brother-in-law or sister-in-law"),
+                ),
+            ),
+            ("aunts", aunts, (_("Uncle"), _("Aunt"), _("Uncle or aunt"))),
+            ("nephews", nephews, (_("Nephew"), _("Niece"), _("Nephew or niece"))),
+            ("first cousins", cousins[0], (_("First cousin"),) * 3),
+            ("second cousins", cousins[1], (_("Second cousin"),) * 3),
+            ("third cousins", cousins[2], (_("Third cousin"),) * 3),
         ]
-        for rank, (handles, (male, female, other)) in enumerate(groups):
+        for rank, (group, handles, (male, female, other)) in enumerate(groups):
             for handle in handles:
                 if handle in seen:
                     continue
                 seen.add(handle)
+                if group in self.hidden:
+                    continue
                 person = self.dbstate.db.get_person_from_handle(handle)
                 relationship = {Person.MALE: male, Person.FEMALE: female}.get(
                     person.get_gender(), other
@@ -245,6 +318,18 @@ class PersonSiblings(Children):
                 married = family.get_relationship() == FamilyRelType.MARRIED
                 partners[handle] = married or partners.get(handle, False)
         return partners
+
+    def get_spouses(self, handles: Iterable[PersonHandle]) -> list[PersonHandle]:
+        """
+        Return the spouses of all given people, without unmarried partners.
+        """
+        spouses: dict[PersonHandle, None] = {}
+        for handle in handles:
+            person = self.dbstate.db.get_person_from_handle(handle)
+            for partner, married in self.get_partners(person).items():
+                if married:
+                    spouses[partner] = None
+        return list(spouses)
 
     def get_family_children(self, active_person: Person) -> Iterator[PersonHandle]:
         """
@@ -463,6 +548,8 @@ class PersonSiblings(Children):
         name = name_displayer.display(person)
         birth = get_birth_or_fallback(self.dbstate.db, person)
         birth_date, birth_sort, birth_place = self.get_date_place(birth)
+        # the youngest come first within the same relationship, the undated last
+        rank_sort = f"{rank:02d}{10**12 - int(birth_sort):013d}"
         if not int(birth_sort):
             birth_sort = NO_DATE
         death = get_death_or_fallback(self.dbstate.db, person)
@@ -472,7 +559,7 @@ class PersonSiblings(Children):
                 handle,
                 name,
                 relationship,
-                f"{rank:02d}",
+                rank_sort,
                 *self.get_age_difference(active_birth, birth),
                 birth_date,
                 birth_sort,

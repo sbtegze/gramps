@@ -31,6 +31,15 @@ msgstr "Mostohaszülő"
 msgid "Extended family"
 msgstr "Kiterjesztett család"
 
+msgid "Brother-in-law"
+msgstr "Sógor"
+
+msgid "Sister-in-law"
+msgstr "Sógornő"
+
+msgid "Brother-in-law or sister-in-law"
+msgstr "Sógor vagy sógornő"
+
 msgid "Uncle"
 msgstr "Nagybácsi"
 
@@ -50,16 +59,52 @@ msgid "Nephew or niece"
 msgstr "Unokaöcs vagy unokahúg"
 
 msgid "First cousin"
-msgstr "Első unokatestvér"
+msgstr "Unokatestvér"
 
 msgid "Second cousin"
-msgstr "Második unokatestvér"
+msgstr "Másodunokatestvér"
 
 msgid "Third cousin"
-msgstr "Harmadik unokatestvér"
+msgstr "Harmadunokatestvér"
 
-msgid "Gramplet showing the parents, spouses, children, siblings, cousins, aunts, uncles, nephews and nieces of a person"
-msgstr "Egy személy szüleit, házastársait, gyermekeit, testvéreit, unokatestvéreit, nagynénjeit, nagybátyjait, unokaöccseit és unokahúgait megjelenítő gramplet"
+msgid "Gramplet showing the parents, spouses, children, siblings, siblings-in-law, cousins, aunts, uncles, nephews and nieces of a person"
+msgstr "Egy személy szüleit, házastársait, gyermekeit, testvéreit, sógorait, sógornőit, unokatestvéreit, nagynénjeit, nagybátyjait, unokaöccseit és unokahúgait megjelenítő gramplet"
 
 msgid "Double-click a row to make the person active.\nRight-click a row to edit the person.\nAge difference: + is older, - is younger than the active person."
 msgstr "Kattintson duplán egy sorra a személy aktívvá tételéhez.\nKattintson jobb gombbal egy sorra a személy szerkesztéséhez.\nKorkülönbség: + idősebb, - fiatalabb az aktív személynél."
+
+msgid "Relatives shown"
+msgstr "Megjelenített rokonok"
+
+msgid "Step-parents"
+msgstr "Mostohaszülők"
+
+msgid "Spouses and partners"
+msgstr "Házastársak és társak"
+
+msgid "Stepchildren"
+msgstr "Mostohagyermekek"
+
+msgid "Half-siblings"
+msgstr "Féltestvérek"
+
+msgid "Step-siblings"
+msgstr "Mostohatestvérek"
+
+msgid "Siblings-in-law"
+msgstr "Sógorok és sógornők"
+
+msgid "Uncles and aunts"
+msgstr "Nagybácsik és nagynénik"
+
+msgid "Nephews and nieces"
+msgstr "Unokaöccsök és unokahúgok"
+
+msgid "First cousins"
+msgstr "Unokatestvérek"
+
+msgid "Second cousins"
+msgstr "Másodunokatestvérek"
+
+msgid "Third cousins"
+msgstr "Harmadunokatestvérek"

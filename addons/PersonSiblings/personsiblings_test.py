@@ -59,7 +59,8 @@ from gramps.gen.lib import (
     Surname,
 )
 from gramps.gen.types import PersonHandle
-from personsiblings import PersonSiblings
+from gramps.gui.plug import make_gui_option
+from personsiblings import GROUPS, PersonSiblings
 
 
 # -------------------------------------------------------------------------
@@ -525,6 +526,85 @@ class TestPersonSiblings(unittest.TestCase):
             ],
         )
 
+    def test_siblings_in_law(self) -> None:
+        """
+        The siblings of a spouse and the spouses of the siblings are included,
+        but not the relatives of unmarried partners or the spouses of in-laws.
+        """
+        father, man, wife = self.person("F"), self.person("P"), self.person("W")
+        brother, half = self.person("B"), self.person("H")
+        self.family(father, self.person("M"), man, brother)
+        self.family(father, self.person("N"), half)
+        self.family(man, wife)
+        wife_brother = self.person("WB", gender=Person.MALE)
+        self.family(self.person("WF"), None, wife, wife_brother)
+        self.family(wife_brother, self.person("X"))
+        self.family(brother, self.person("BW", gender=Person.FEMALE))
+        self.family(half, self.person("HS"))
+        unmarried = FamilyRelType.UNMARRIED
+        self.family(brother, self.person("BP"), family_type=unmarried)
+        partner = self.person("U")
+        self.family(man, partner, family_type=unmarried)
+        self.family(self.person("UF"), None, partner, self.person("UB"))
+        self.assertEqual(
+            [item for item in self.relatives(man) if "in-law" in item[1]],
+            [
+                ("WB", "Brother-in-law"),
+                ("BW", "Sister-in-law"),
+                ("HS", "Brother-in-law or sister-in-law"),
+            ],
+        )
+        names = [name for name, _relationship in self.relatives(man)]
+        for name in ("X", "BP", "UB"):
+            self.assertNotIn(name, names)
+
+    def test_hidden_groups(self) -> None:
+        """
+        Relatives of a hidden group are left out, and do not appear with another
+        relationship.
+        """
+        father, man, wife = self.person("F"), self.person("P"), self.person("W")
+        self.family(father, self.person("M"), man, self.person("B"))
+        self.family(man, wife, self.person("C"))
+        self.gramplet.hidden = frozenset(["parents", "children"])
+        self.assertEqual(self.relatives(man), [("W", "Spouse"), ("B", "Sibling")])
+        self.gramplet.hidden = frozenset(GROUPS)
+        self.assertEqual(self.relatives(man), [])
+
+    def test_options(self) -> None:
+        """
+        The groups unchecked in the configuration are hidden and saved.
+        """
+        gramplet = self.gramplet
+        gramplet.gui = SimpleNamespace(
+            data=["children"],
+            add_gui_option=lambda option: make_gui_option(option, None, None, []),
+        )
+        gramplet.option_dict, gramplet.option_order = {}, []
+        updates: list[bool] = []
+        gramplet.update = lambda: updates.append(True)
+        gramplet.on_load()
+        gramplet.build_options()
+        (label,) = gramplet.option_order
+        buttons = {
+            button.get_label(): button
+            for column in gramplet.get_option_widget(label).get_children()
+            for button in column.get_children()
+        }
+        self.assertEqual(list(buttons), list(GROUPS.values()))
+        self.assertEqual(
+            [name for name, button in buttons.items() if not button.get_active()],
+            [GROUPS["children"]],
+        )
+        buttons[GROUPS["children"]].set_active(True)
+        buttons[GROUPS["aunts"]].set_active(False)
+        buttons[GROUPS["third cousins"]].set_active(False)
+        self.assertEqual(gramplet.hidden, {"children"})
+        gramplet.save_update_options(None)
+        self.assertEqual(gramplet.gui.data, ["aunts", "third cousins"])
+        self.assertEqual(gramplet.hidden, {"aunts", "third cousins"})
+        self.assertEqual(updates, [True])
+
     def test_clicks(self) -> None:
         """
         A double-click makes the person active, a right-click edits the person.
@@ -600,12 +680,14 @@ class TestPersonSiblings(unittest.TestCase):
 
     def test_rows(self) -> None:
         """
-        The rows are sorted by the birth date, the unknown ones come last.
+        The rows are sorted by the relationship and then from the youngest to the
+        oldest, the ones without a birth date come last.
         """
         child = self.person("C", 1870)
         father = self.person("F", 1820)
         half, late = self.person("A", 1850), self.person("L", 1890)
-        self.family(father, self.person("M", 1830), child, self.person("B"), late)
+        early, undated = self.person("E", 1860), self.person("B")
+        self.family(father, self.person("M", 1830), child, undated, early, late)
         self.family(father, self.person("W", 1825), half)
         self.family(late, None, self.person("N", 1880))
         self.gramplet.uistate = None
@@ -623,12 +705,13 @@ class TestPersonSiblings(unittest.TestCase):
             self.assertEqual(
                 rows,
                 [
-                    ("F", "Parent", "+ 50 years", "1820"),
                     ("M", "Parent", "+ 40 years", "1830"),
+                    ("F", "Parent", "+ 50 years", "1820"),
+                    ("L", "Sibling", "- 20 years", "1890"),
+                    ("E", "Sibling", "+ 10 years", "1860"),
+                    ("B", "Sibling", "", ""),
                     ("A", "Half-sibling", "+ 20 years", "1850"),
                     ("N", "Nephew or niece", "- 10 years", "1880"),
-                    ("L", "Sibling", "- 20 years", "1890"),
-                    ("B", "Sibling", "", ""),
                 ],
             )
         self.gramplet.update_has_data()
