@@ -69,6 +69,8 @@ class InteractiveSearchBox:
         self._entry_flush_timeout = None
         self._entry_launchsearch_timeout = None
         self.__selected_search_result = 0
+        # rows searched, read once while the box is open because it takes long
+        self._rows: list[tuple[Gtk.TreePath, str]] | None = None
         # Disable builtin interactive search by intercepting CTRL-F instead.
         # self._treeview.connect('start-interactive-search',
         #                       self.start_interactive_search)
@@ -236,19 +238,14 @@ class InteractiveSearchBox:
         if not text:
             return
 
-        model = self._treeview.get_model()
-        if not model:
+        if not self._treeview.get_model():
             return
-        selection = self._treeview.get_selection()
         # disable flush timeout while searching
         if self._entry_flush_timeout:
             GLib.source_remove(self._entry_flush_timeout)
             self._entry_flush_timeout = 0
         # search
-        # cursor_path = self._treeview.get_cursor()[0]
-        # model.get_iter(cursor_path)
-        start_iter = model.get_iter_first()
-        self.search_iter(selection, start_iter, text, 0, 1)
+        self.select_match(text, 1)
         self.__selected_search_result = 1
         # renew flush timeout
         self._renew_flush_timeout()
@@ -268,24 +265,18 @@ class InteractiveSearchBox:
         if up and self.__selected_search_result == 1:
             return False
 
-        model = self._treeview.get_model()
-        selection = self._treeview.get_selection()
         # disable flush timeout while searching
         if self._entry_flush_timeout:
             GLib.source_remove(self._entry_flush_timeout)
             self._entry_flush_timeout = 0
         # search
         start_count = self.__selected_search_result + (-1 if up else 1)
-        start_iter = model.get_iter_first()
-        found_iter = self.search_iter(selection, start_iter, text, 0, start_count)
-        if found_iter:
+        if self.select_match(text, start_count):
             self.__selected_search_result += -1 if up else 1
             return True
         else:
-            # Return to old iter
-            self.search_iter(
-                selection, start_iter, text, 0, self.__selected_search_result
-            )
+            # Return to old row
+            self.select_match(text, self.__selected_search_result)
             return False
         # renew flush timeout
         self._renew_flush_timeout()
@@ -413,6 +404,7 @@ class InteractiveSearchBox:
             self._search_entry.set_text("")
             self._treeview.emit("focus-in-event", event)
         self.__selected_search_result = 0
+        self._rows = None
 
     def _position_func(self, userdata=None):
         tree_window = self._treeview.get_window()
@@ -440,99 +432,67 @@ class InteractiveSearchBox:
 
         self._search_window.move(x, y)
 
-    def search_iter_slow(self, selection, cur_iter, text, count, n):
+    def read_rows(self) -> list[tuple[Gtk.TreePath, str]]:
         """
-        Standard row-by-row search through all rows
-        Should work for both List/Tree models
-        Both expanded and collapsed rows are searched.
-        """
-        model = self._treeview.get_model()
-        search_column = self._treeview.get_search_column()
-        is_tree = not (model.get_flags() & Gtk.TreeModelFlags.LIST_ONLY)
-        while True:
-            if not cur_iter:  # can happen on empty list
-                return False
-            if self.search_equal_func(model, search_column, text, cur_iter):
-                count += 1
-                if count == n:
-                    found_path = model.get_path(cur_iter)
-                    self._treeview.expand_to_path(found_path)
-                    self._treeview.scroll_to_cell(found_path, None, 1, 0.5, 0)
-                    selection.select_path(found_path)
-                    self._treeview.set_cursor(found_path)
-                    return True
-
-            if is_tree and model.iter_has_child(cur_iter):
-                cur_iter = model.iter_children(cur_iter)
-            else:
-                done = False
-                while True:  # search iter of next row
-                    next_iter = model.iter_next(cur_iter)
-                    if next_iter:
-                        cur_iter = next_iter
-                        done = True
-                    else:
-                        cur_iter = model.iter_parent(cur_iter)
-                        if not cur_iter:
-                            # we've run out of tree, done with this func
-                            return False
-                    if done:
-                        break
-        return False
-
-    @staticmethod
-    def search_equal_func(model, search_column, text, cur_iter):
-        value = model.get_value(cur_iter, search_column)
-        key1 = value.lower()
-        key2 = text.lower()
-        return key1.startswith(key2)
-
-    def search_iter(self, selection, cur_iter, text, count, n):
-        model = self._treeview.get_model()
-        is_listonly = model.get_flags() & Gtk.TreeModelFlags.LIST_ONLY
-        if is_listonly and hasattr(model, "node_map"):
-            return self.search_iter_sorted_column_flat(
-                selection, cur_iter, text, count, n
-            )
-        else:
-            return self.search_iter_slow(selection, cur_iter, text, count, n)
-
-    def search_iter_sorted_column_flat(self, selection, cur_iter, text, count, n):
-        """
-        Search among the currently set search-column for a cell starting with
-        text
-        It assumes that this column is currently sorted, and as
-        a LIST_ONLY view it therefore contains index2hndl = model.node_map._index2hndl
-        which is a _sorted_ list of (sortkey, handle) tuples
+        Return the paths of all rows, both expanded and collapsed ones, with the
+        values of the search column in lower case.
         """
         model = self._treeview.get_model()
         search_column = self._treeview.get_search_column()
-        is_tree = not (model.get_flags() & Gtk.TreeModelFlags.LIST_ONLY)
+        is_tree = not model.get_flags() & Gtk.TreeModelFlags.LIST_ONLY
+        rows: list[tuple[Gtk.TreePath, str]] = []
 
-        # If there is a sort_key index, let's use it
-        if not is_tree and hasattr(model, "node_map"):
-            import bisect
+        def add_rows(iter_: Gtk.TreeIter | None) -> None:
+            """Add a row, its children, and the following ones of the same level."""
+            while iter_:
+                value = model.get_value(iter_, search_column).lower()
+                rows.append((model.get_path(iter_), value))
+                # flat models do not allow to ask for children
+                if is_tree:
+                    add_rows(model.iter_children(iter_))
+                iter_ = model.iter_next(iter_)
 
-            index2hndl = model.node_map._index2hndl
+        add_rows(model.get_iter_first())
+        return rows
 
-            # create lookup key from the appropriate sort_func
-            # TODO: explicitely announce the data->sortkey func in models
-            # sort_key = model.sort_func(text)
-            sort_key = glocale.sort_key(text.lower())
-            srtkey_hndl = (sort_key, "")
-            lo_bound = 0  # model.get_path(cur_iter)
-            found_index = bisect.bisect_left(index2hndl, srtkey_hndl, lo=lo_bound)
-            # if insert position is at tail, no match
-            if found_index == len(index2hndl):
-                return False
-            srt_key, hndl = index2hndl[found_index]
-            # Check if insert position match for real
-            # (as insert position might not start with the text)
-            if not model[found_index][search_column].lower().startswith(text.lower()):
-                return False
-            found_path = Gtk.TreePath((model.node_map.real_path(found_index),))
-            self._treeview.scroll_to_cell(found_path, None, 1, 0.5, 0)
-            selection.select_path(found_path)
-            self._treeview.set_cursor(found_path)
-            return True
-        return False
+    def find_rows(self, text: str) -> list[Gtk.TreePath]:
+        """
+        Return the rows having all words of the text anywhere in the search column,
+        in any order. Rows starting with the text come first.
+
+        :param text: The text to search for, its case is ignored.
+        :type text: str
+        :returns: The paths of the rows found.
+        :rtype: list[Gtk.TreePath]
+        """
+        text = text.lower()
+        words = text.split()
+        if not words:
+            return []
+        if self._rows is None:
+            self._rows = self.read_rows()
+        found = [row for row in self._rows if all(word in row[1] for word in words)]
+        # sorting keeps the order of the rows otherwise
+        found.sort(key=lambda row: not row[1].startswith(text))
+        return [path for path, _value in found]
+
+    def select_match(self, text: str, number: int) -> bool:
+        """
+        Select a row matching the text.
+
+        :param text: The text to search for.
+        :type text: str
+        :param number: The number of the match, starting with 1.
+        :type number: int
+        :returns: Whether there are that many matches.
+        :rtype: bool
+        """
+        rows = self.find_rows(text)
+        if number > len(rows):
+            return False
+        path = rows[number - 1]
+        self._treeview.expand_to_path(path)
+        self._treeview.scroll_to_cell(path, None, 1, 0.5, 0)
+        self._treeview.get_selection().select_path(path)
+        self._treeview.set_cursor(path)
+        return True
