@@ -84,6 +84,10 @@ gramps/gen/fs/request_runtime.py
 gramps/gen/fs/fs_import/test/__init__.py
 gramps/gen/fs/fs_import/test/source_dates_test.py
 #
+# gen.fs.test package
+#
+gramps/gen/fs/test/dates_test.py
+#
 # gen db API
 #
 gramps/gen/db/__init__.py

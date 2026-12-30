@@ -102,7 +102,7 @@ def gramps_date_to_formal(date_obj: Date) -> str:
 
     if gd.modifier == Date.MOD_ABOUT:
         res = "A"
-    elif gd.modifier == Date.MOD_BEFORE:
+    elif gd.modifier in (Date.MOD_BEFORE, Date.MOD_TO):
         res = "/"
 
     if gd.dateval[Date._POS_YR] < 0:
@@ -129,10 +129,10 @@ def gramps_date_to_formal(date_obj: Date) -> str:
 
     res += val
 
-    if gd.modifier == Date.MOD_AFTER:
+    if gd.modifier in (Date.MOD_AFTER, Date.MOD_FROM):
         res += "/"
 
-    if gd.modifier == Date.MOD_RANGE:
+    if gd.is_compound():
         res += "/"
         # Sign + year for range end
         if gd.dateval[Date._POS_RYR] < 0:
