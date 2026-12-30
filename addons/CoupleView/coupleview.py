@@ -82,7 +82,7 @@ from gramps.gen.lib.date import Today
 from gramps.gen.plug import PluginData
 from gramps.gen.types import FamilyHandle, PersonGrampsID, PersonHandle
 from gramps.gen.utils.alive import probably_alive
-from gramps.gen.utils.db import get_marriage_or_fallback, preset_name
+from gramps.gen.utils.db import get_primary_event_ref_list, preset_name
 from gramps.gen.utils.file import media_path_full
 from gramps.gen.utils.symbols import Symbols
 from gramps.gen.utils.thumbnails import get_thumbnail_image
@@ -143,6 +143,13 @@ _SEARCH = "edit-find"
 _Button = tuple[str, str, Callable[[], None]]
 # father and mother, None for an unknown one
 _Couple = tuple[PersonHandle | None, PersonHandle | None]
+
+# types of the events that start and end a marriage
+_MARRIAGES = (EventType.MARRIAGE, EventType.MARR_ALT)
+_DIVORCES = (EventType.DIVORCE, EventType.ANNULMENT)
+
+# the same as in the lists of people
+_GENDER_COLORS = {Person.MALE: "#0000ff", Person.FEMALE: "#ff0000"}
 
 
 # -------------------------------------------------------------------------
@@ -240,6 +247,8 @@ def get_age_at(birth: Event | None, event: Event | None) -> str:
     """
     Return the age at an event, marked if it is only known roughly. It is empty if
     a date is missing or open-ended, or if the dates contradict each other.
+
+    :param birth: the birth, or the marriage to get the duration of
     """
     if not birth or not event:
         return ""
@@ -252,6 +261,7 @@ def get_age_at(birth: Event | None, event: Event | None) -> str:
     if all(date.is_regular() for date in dates) and birth.get_type() in (
         EventType.BIRTH,
         EventType.STILLBIRTH,
+        *_MARRIAGES,
     ):
         if dates[1].get_sort_value() < dates[0].get_sort_value():
             return ""
@@ -588,6 +598,9 @@ class CoupleView(NavigationView):
 
     CONFIGSETTINGS = (
         ("interface.couple-number-children", True),
+        ("interface.couple-gender-colors", True),
+        ("interface.couple-show-tags", True),
+        ("interface.couple-gender-symbols", True),
         ("interface.couple-familysearch", False),
         ("interface.couple-familysearch-person", False),
         ("interface.couple-familysearch-entry", False),
@@ -704,6 +717,13 @@ class CoupleView(NavigationView):
                 (0, _("Single click selects, double click edits")),
                 (1, _("Double click selects")),
             ),
+        )
+        configdialog.add_checkbox(
+            grid, _("Color people by gender"), 5, "interface.couple-gender-colors"
+        )
+        configdialog.add_checkbox(grid, _("Show tags"), 6, "interface.couple-show-tags")
+        configdialog.add_checkbox(
+            grid, _("Show gender symbols"), 7, "interface.couple-gender-symbols"
         )
         return _("Layout"), grid
 
@@ -1346,14 +1366,22 @@ class CoupleView(NavigationView):
         Add the name, and the titles and texts on the life of a person to a grid.
         """
         grid.attach(name, 0, 0, 2, 1)
-        for row, (label, text, age) in enumerate(self._get_details(person), 1):
-            title_label = Gtk.Label(label=label, xalign=1, yalign=0)
-            title_label.get_style_context().add_class("dim-label")
-            self.detail_titles.add_widget(title_label)
-            grid.attach(title_label, 0, row, 1, 1)
-            line = self._build_line(text, age)
-            line.set_hexpand(True)
-            grid.attach(line, 1, row, 1, 1)
+        for row, detail in enumerate(self._get_details(person), 1):
+            self.detail_titles.add_widget(self._attach_detail(grid, row, *detail))
+
+    def _attach_detail(
+        self, grid: Gtk.Grid, row: int, title: str, text: str, age: str = ""
+    ) -> Gtk.Label:
+        """
+        Add the title and text on an event to a row of a grid. Return the title.
+        """
+        title_label = Gtk.Label(label=title, xalign=1, yalign=0)
+        title_label.get_style_context().add_class("dim-label")
+        grid.attach(title_label, 0, row, 1, 1)
+        line = self._build_line(text, age)
+        line.set_hexpand(True)
+        grid.attach(line, 1, row, 1, 1)
+        return title_label
 
     @staticmethod
     def _mark_active(frame: Gtk.Frame) -> None:
@@ -1391,16 +1419,76 @@ class CoupleView(NavigationView):
 
     def _build_marriage(self, family: Family | None) -> Gtk.Widget:
         """
-        Return the panel with the date and place of the marriage.
+        Return the panel with the marriage and the other events of the family.
         """
+        database = self.dbstate.db
         buttons = []
         if family:
             buttons.append((_EDIT, _("Edit family"), lambda: self._edit_family(family)))
         frame, box = self._build_panel(_("Marriage"), buttons=buttons)
-        event = get_marriage_or_fallback(self.dbstate.db, family) if family else None
-        label = self._build_label(escape(self._describe_event(event)), xalign=0.5)
-        box.get_children()[0].pack_start(label, True, True, 0)
+        refs = get_primary_event_ref_list(database, family) if family else []
+        if family and refs:
+            grid = Gtk.Grid(
+                column_spacing=16, row_spacing=_ROW_SPACING, halign=Gtk.Align.CENTER
+            )
+            events = [database.get_event_from_handle(ref.ref) for ref in refs]
+            durations = self._get_durations(family, events)
+            for row, event in enumerate(events):
+                text = self._describe_vital_event(event)
+                duration = durations.get(event.handle, "")
+                self._attach_detail(grid, row, str(event.get_type()), text, duration)
+            box.pack_start(grid, False, False, 0)
         return frame
+
+    def _get_durations(self, family: Family, events: list[Event]) -> dict[str, str]:
+        """
+        Return the duration of the marriage by the handle of the event to show it
+        at: the divorce, or without one the marriage.
+        """
+        marriages = [
+            event
+            for event in events
+            if event.get_type() in _MARRIAGES and get_date(event)
+        ]
+        if not marriages:
+            return {}
+        marriage = min(
+            marriages, key=lambda event: event.get_date_object().get_sort_value()
+        )
+        divorces = [event for event in events if event.get_type() in _DIVORCES]
+        if divorces:
+            return {event.handle: get_age_at(marriage, event) for event in divorces}
+        return {marriage.handle: get_age_at(marriage, self._get_end(family))}
+
+    def _get_end(self, family: Family) -> Event | None:
+        """
+        Return the first death in a couple, or an event of today if both are alive.
+        It is None if it is not known who died first, or when.
+        """
+        database = self.dbstate.db
+        deaths = []
+        for handle in (family.get_father_handle(), family.get_mother_handle()):
+            if not handle:
+                return None
+            person = database.get_person_from_handle(handle)
+            if self._is_alive(person):
+                continue
+            death = get_vital_event(
+                database,
+                person,
+                EventType.DEATH,
+                lambda etype: etype in (EventType.BURIAL, EventType.CREMATION),
+            )
+            if not death or not get_date(death):
+                return None
+            deaths.append(death)
+        if deaths:
+            return min(
+                deaths, key=lambda event: event.get_date_object().get_sort_value()
+            )
+        today = Event()
+        today.set_date_object(Today())
+        return today
 
     def _build_children(
         self, children: list[tuple[PersonHandle, FamilyHandle, bool]], couple: _Couple
@@ -1500,11 +1588,11 @@ class CoupleView(NavigationView):
         return box
 
     @staticmethod
-    def _build_label(markup: str, xalign: float = 0) -> Gtk.Label:
+    def _build_label(markup: str) -> Gtk.Label:
         """
         Return a label that is shortened if needed, with a tooltip.
         """
-        label = Gtk.Label(xalign=xalign)
+        label = Gtk.Label(xalign=0)
         label.set_markup(markup)
         label.set_ellipsize(Pango.EllipsizeMode.END)
         label.set_tooltip_markup(markup)
@@ -1570,11 +1658,17 @@ class CoupleView(NavigationView):
         and the buttons to edit the person, and to use FamilySearch.
         """
         name = escape(name_displayer.display(person))
-        markup = "%s%s %s" % (
-            escape(prefix),
-            "<b>%s</b>" % name if bold else name,
-            self.symbols.get_symbol_for_string(person.get_gender()),
-        )
+        markup = "<b>%s</b>" % name if bold else name
+        gender = person.get_gender()
+        if gender != Person.UNKNOWN and self._config.get(
+            "interface.couple-gender-symbols"
+        ):
+            symbol = self.symbols.get_symbol_for_string(gender)
+            markup += " " + symbol
+        color = _GENDER_COLORS.get(person.get_gender())
+        if color and self._config.get("interface.couple-gender-colors"):
+            markup = '<span foreground="%s">%s</span>' % (color, markup)
+        markup = escape(prefix) + markup
         gramps_id = person.get_gramps_id()
         id_label = Gtk.Label(margin_start=4)
         id_label.set_markup("<small>%s</small>" % escape(gramps_id))
@@ -1589,9 +1683,10 @@ class CoupleView(NavigationView):
         box.pack_start(id_area, False, True, 0)
         if suffix:
             box.pack_start(self._build_label(escape(suffix)), False, True, 0)
-        tags = map(self.dbstate.db.get_tag_from_handle, person.get_tag_list())
-        for tag in sorted(tags, key=lambda tag: tag.get_priority()):
-            box.pack_start(self._build_tag(tag), False, False, 0)
+        if self._config.get("interface.couple-show-tags"):
+            tags = map(self.dbstate.db.get_tag_from_handle, person.get_tag_list())
+            for tag in sorted(tags, key=lambda tag: tag.get_priority()):
+                box.pack_start(self._build_tag(tag), False, False, 0)
         # only if the Bookmark Shortcuts addon is installed
         if hasattr(self.bookmarks, "get_shortcuts"):
             number = self.bookmarks.get_shortcuts().get(person.get_handle())

@@ -63,6 +63,7 @@ from gramps.gen.lib import (
     Date,
     Event,
     EventRef,
+    EventRoleType,
     EventType,
     Family,
     FamilyRelType,
@@ -1009,16 +1010,46 @@ class TestCoupleView(unittest.TestCase):
 
     def test_gender_symbols(self) -> None:
         """
-        Every gender has its own symbol.
+        Every known gender has its own symbol.
         """
         for gender, symbol in (
-            (Person.FEMALE, "\u2640"),
-            (Person.MALE, "\u2642"),
-            (Person.UNKNOWN, "\u26aa"),
-            (Person.OTHER, "\u26a5"),
+            (Person.FEMALE, " \u2640"),
+            (Person.MALE, " \u2642"),
+            (Person.UNKNOWN, ""),
+            (Person.OTHER, " \u26a5"),
         ):
             text = self.text(self.person("P", gender=gender))
-            self.assertTrue(text.startswith(", P %s\n" % symbol), text)
+            self.assertTrue(text.startswith(", P%s\n" % symbol), text)
+
+    def test_hidden_gender_symbols(self) -> None:
+        """
+        The symbols of the genders can be switched off.
+        """
+        option = "interface.couple-gender-symbols"
+        self.addCleanup(self.view._config.set, option, True)
+        self.view._config.set(option, False)
+        text = self.text(self.person("P"))
+        self.assertTrue(text.startswith(", P\n"), text)
+
+    def test_gender_colors(self) -> None:
+        """
+        The names have the colors of the genders, unless switched off.
+        """
+        option = "interface.couple-gender-colors"
+        self.addCleanup(self.view._config.set, option, True)
+        for gender, color in (
+            (Person.MALE, "#0000ff"),
+            (Person.FEMALE, "#ff0000"),
+            (Person.UNKNOWN, None),
+        ):
+            person = self.db.get_person_from_handle(self.person("P", gender=gender))
+            for enabled in (True, False):
+                self.view._config.set(option, enabled)
+                label = self.view._build_name(person).get_children()[0]
+                self.assertEqual(
+                    'foreground="%s"' % color in label.get_label(),
+                    enabled and color is not None,
+                )
 
     def test_only_children_with_descendants_are_bold(self) -> None:
         """
@@ -1077,7 +1108,9 @@ class TestCoupleView(unittest.TestCase):
             self.assertEqual(titles, expected)
 
     def test_tags(self) -> None:
-        """The tags are shown by priority."""
+        """The tags are shown by priority, unless switched off."""
+        option = "interface.couple-show-tags"
+        self.addCleanup(self.view._config.set, option, True)
         handle = self.person("P")
         with DbTxn("test", self.db) as trans:
             person = self.db.get_person_from_handle(handle)
@@ -1088,10 +1121,12 @@ class TestCoupleView(unittest.TestCase):
                 tag.set_color("#4e9a06")
                 person.add_tag(self.db.add_tag(tag, trans))
             self.db.commit_person(person, trans)
-        for person, expected in (
-            (handle, ["First", "Second"]),
-            (self.person("Q"), []),
+        for person, enabled, expected in (
+            (handle, True, ["First", "Second"]),
+            (handle, False, []),
+            (self.person("Q"), True, []),
         ):
+            self.view._config.set(option, enabled)
             card = self.view._build_card(person, None)
             name = self.widgets(card.get_child().texts)[0]
             # between the ID and the edit button
@@ -1650,6 +1685,106 @@ class TestCoupleView(unittest.TestCase):
         self.view.build_tree()
         self.assertEqual(self.names(self.view.partner_cards), ["P", "Unknown"])
         self.assertEqual(self.names(self.view.parent_cards[1]), ["Unknown"] * 2)
+
+    def test_family_events(self) -> None:
+        """
+        The events of the family are listed with their types.
+        """
+        father = self.person("F")
+        family_handle = self.family(father, self.person("M"))
+
+        def add(etype: int | str, year: int, role: int = EventRoleType.FAMILY) -> None:
+            """Add an event to the family."""
+            event = Event()
+            event.set_type(etype)
+            if year:
+                event.set_date_object(Date(year))
+            with DbTxn("test", self.db) as trans:
+                ref = EventRef()
+                ref.ref = self.db.add_event(event, trans)
+                ref.set_role(role)
+                family = self.db.get_family_from_handle(family_handle)
+                family.add_event_ref(ref)
+                self.db.commit_family(family, trans)
+
+        def shown() -> list[str]:
+            """Return the texts of the panel of the marriage."""
+            self.view.build_tree()
+            return self.texts(self.view.canvas.get_child_at(0, 2))
+
+        self.view.goto_handle(father)
+        self.assertEqual(shown(), ["Marriage"])
+        add(EventType.ENGAGEMENT, 1870)
+        self.assertEqual(shown(), ["Marriage", "Engagement", "1870"])
+        add(EventType.DIVORCE, 1880)
+        add(EventType.MARRIAGE, 1871)
+        add("House built", 0)
+        add(EventType.CENSUS, 1875, EventRoleType.WITNESS)
+        self.assertEqual(
+            shown(),
+            ["Marriage", "Engagement", "1870"]
+            + ["Divorce", "1880", "(about 9 years)"]
+            + ["Marriage", "1871", "House built", "unknown"],
+        )
+
+    def test_duration_of_marriage(self) -> None:
+        """
+        The marriage lasts until the divorce, the first death or today.
+        """
+        year = THIS_YEAR - 20
+        young = (BIRTH, year - 25, None)
+        old = (BIRTH, 1800, None)
+        marriage, divorce = EventType.MARRIAGE, EventType.DIVORCE
+        for father, mother, events, expected in (
+            # still lasting
+            ([young], [young], [(marriage, year)], ["(about 20 years)"]),
+            # ended by a death, the first one if there are two
+            (
+                [young, (DEATH, year + 5, None)],
+                [young],
+                [(marriage, year)],
+                ["(about 5 years)"],
+            ),
+            (
+                [old, (DEATH, 1870, None)],
+                [old, (DEATH, None, None), (BURIAL, 1850, None)],
+                [(marriage, 1830)],
+                ["(about 20 years)"],
+            ),
+            # ended by a divorce, even if its date is not known
+            (
+                [young],
+                [young],
+                [(marriage, year), (divorce, year + 3)],
+                ["", "(about 3 years)"],
+            ),
+            ([young], [young], [(marriage, year), (divorce, None)], ["", ""]),
+            # not known who died first
+            ([old, (DEATH, 1870, None)], [old], [(marriage, 1830)], [""]),
+            ([young], None, [(marriage, year)], [""]),
+            # not known when it began
+            ([young], [young], [(marriage, None)], [""]),
+            ([young], [young], [(EventType.ENGAGEMENT, year)], [""]),
+        ):
+            with self.subTest(events=events, expected=expected):
+                family_handle = self.family(
+                    self.person("F", *father),
+                    self.person("M", *mother) if mother else None,
+                )
+                family = self.db.get_family_from_handle(family_handle)
+                found: list[Event] = []
+                for etype, when in events:
+                    event = Event()
+                    event.set_handle("E%d" % len(found))
+                    event.set_type(etype)
+                    if when:
+                        event.set_date_object(Date(when))
+                    found.append(event)
+                durations = self.view._get_durations(family, found)
+                texts = [durations.get(event.handle, "") for event in found]
+                self.assertEqual(
+                    ["(%s)" % text if text else "" for text in texts], expected
+                )
 
     def test_no_person(self) -> None:
         """
