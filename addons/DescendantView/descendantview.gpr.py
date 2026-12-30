@@ -1,0 +1,15 @@
+register(
+    VIEW,
+    id="descendantview",
+    name=_("Descendant"),
+    description=_("The view showing the descendants of a person in a table"),
+    version="1.0.0",
+    gramps_target_version="6.1",
+    status=STABLE,
+    fname="descendantview.py",
+    authors=["sbtegze"],
+    category=("People", _("People")),
+    viewclass="DescendantView",
+    order=END,
+    stock_icon="gramps-tree-select",
+)
