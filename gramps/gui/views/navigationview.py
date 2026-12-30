@@ -442,7 +442,9 @@ class NavigationView(PageView):
         self.mru_disable()
         nav_type = self.navigation_type()
         hobj = self.get_history()
-        menu_len = min(len(items) - 1, MRU_SIZE)
+        # the latest items are at the end, the last one is the current item
+        items = items[-(MRU_SIZE + 1) :]
+        menu_len = len(items) - 1
 
         data = []
         for index in range(menu_len - 1, -1, -1):
