@@ -31,6 +31,7 @@ TreeModel for the Gramps Person tree.
 #
 # -------------------------------------------------------------------------
 from html import escape
+from typing import Any
 
 # -------------------------------------------------------------------------
 #
@@ -59,6 +60,7 @@ from gramps.gen.const import GRAMPS_LOCALE as glocale
 _ = glocale.translation.gettext
 from gramps.gen.lib import (
     Name,
+    Person,
     EventRef,
     EventType,
     EventRoleType,
@@ -74,6 +76,7 @@ from .flatbasemodel import FlatBaseModel
 from .treebasemodel import TreeBaseModel
 from .basemodel import BaseModel
 from gramps.gen.config import config
+from gramps.gen.utils.symbols import Symbols
 
 invalid_date_format = config.get("preferences.invalid-date-format")
 no_surname = config.get("preferences.no-surname-text")
@@ -90,6 +93,12 @@ class PeopleBaseModel(BaseModel):
     """
 
     _GENDER = [_("female"), _("male"), _("unknown"), _("other")]
+    _GENDER_COLORS = {Person.MALE: "#0000ff", Person.FEMALE: "#ff0000"}
+
+    # columns used to show the gender and the tags next to the name
+    COL_GENDER_COLOR = 16
+    COL_GENDER_SYMBOL = 17
+    COL_TAG_COLORS = 18
 
     def __init__(self, db):
         """
@@ -97,6 +106,7 @@ class PeopleBaseModel(BaseModel):
         """
         BaseModel.__init__(self)
         self.db = db
+        self.symbols = Symbols()
         self.gen_cursor = db.get_person_cursor
         self.map = db.get_raw_person_data
 
@@ -117,6 +127,9 @@ class PeopleBaseModel(BaseModel):
             self.column_tags,
             self.column_change,
             self.column_tag_color,
+            self.column_gender_color,
+            self.column_gender_symbol,
+            self.column_tag_colors,
         ]
         self.smap = [
             self.sort_name,
@@ -135,6 +148,9 @@ class PeopleBaseModel(BaseModel):
             self.column_tags,
             self.sort_change,
             self.column_tag_color,
+            self.column_gender_color,
+            self.column_gender_symbol,
+            self.column_tag_colors,
         ]
 
     def destroy(self):
@@ -215,6 +231,20 @@ class PeopleBaseModel(BaseModel):
 
     def column_gender(self, data):
         return PeopleBaseModel._GENDER[data.gender]
+
+    def column_gender_color(self, data: Any) -> str:
+        """
+        Return the color of the gender, empty if it has none.
+        """
+        return self._GENDER_COLORS.get(data.gender, "")
+
+    def column_gender_symbol(self, data: Any) -> str:
+        """
+        Return the symbol of the gender, empty if it is unknown.
+        """
+        if data.gender == Person.UNKNOWN:
+            return ""
+        return self.symbols.get_symbol_for_string(data.gender)
 
     def column_birth_day(self, data):
         handle = data.handle
@@ -538,6 +568,18 @@ class PeopleBaseModel(BaseModel):
                         tag_priority = this_priority
             value = tag_color
             self.set_cached_value(tag_handle, "TAG_COLOR", value)
+        return value
+
+    def column_tag_colors(self, data: Any) -> str:
+        """
+        Return the colors of all tags separated by spaces, in order of priority.
+        """
+        cached, value = self.get_cached_value(data.handle, "TAG_COLORS")
+        if not cached:
+            tags = [self.db.get_tag_from_handle(handle) for handle in data.tag_list]
+            tags.sort(key=lambda tag: tag.get_priority())
+            value = " ".join(tag.get_color() for tag in tags)
+            self.set_cached_value(data.handle, "TAG_COLORS", value)
         return value
 
     def column_tags(self, data):

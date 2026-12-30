@@ -745,6 +745,7 @@ gramps/plugins/view/__init__.py
 # plugins/view/test directory
 #
 gramps/plugins/view/test/__init__.py
+gramps/plugins/view/test/personlistview_test.py
 gramps/plugins/view/test/persontreeview_test.py
 #
 # plugins/webreport directory

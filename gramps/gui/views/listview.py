@@ -35,6 +35,7 @@ import pickle
 from time import perf_counter
 import logging
 from collections import deque
+from typing import Any
 
 LOG = logging.getLogger(".gui.listview")
 
@@ -95,7 +96,7 @@ ICON = 3
 class ListView(NavigationView):
     COLUMNS: list[tuple[str, int, str | None]] = []
     # listview config settings that are always present related to the columns
-    CONFIGSETTINGS = (
+    CONFIGSETTINGS: tuple[tuple[str, Any], ...] = (
         ("columns.visible", []),
         ("columns.rank", []),
         ("columns.size", []),

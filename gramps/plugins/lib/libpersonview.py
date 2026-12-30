@@ -26,6 +26,15 @@ Provide the base for a list person view.
 
 # -------------------------------------------------------------------------
 #
+# Standard Python modules
+#
+# -------------------------------------------------------------------------
+from collections.abc import Callable
+from html import escape
+from typing import Any
+
+# -------------------------------------------------------------------------
+#
 # GTK/Gnome modules
 #
 # -------------------------------------------------------------------------
@@ -139,6 +148,9 @@ class BasePersonView(ListView):
             "columns.size",
             [250, 75, 75, 100, 175, 100, 175, 100, 30, 30, 30, 30, 30, 100, 100],
         ),
+        ("interface.person-gender-colors", False),
+        ("interface.person-show-tags", False),
+        ("interface.person-gender-symbols", False),
     )
     ADD_MSG = _("Add a new person")
     EDIT_MSG = _("Edit the selected person")
@@ -182,6 +194,94 @@ class BasePersonView(ListView):
         uistate.connect("placeformat-changed", self.build_tree)
 
         self.additional_uis.append(self.additional_ui)
+
+    def config_connect(self) -> None:
+        """
+        Redraw the rows when an option on their look is changed.
+        """
+        for option in ("gender-colors", "show-tags", "gender-symbols"):
+            self._config.connect("interface.person-" + option, self.cb_redraw)
+
+    def cb_redraw(self, *args: Any) -> None:
+        """
+        Draw the rows again.
+        """
+        self.list.queue_draw()
+
+    def _get_configure_page_funcs(self) -> list[Callable[[Any], tuple[str, Gtk.Grid]]]:
+        """
+        Return the functions building the pages of the configuration dialog.
+        """
+        pages = ListView._get_configure_page_funcs(self)
+        return [pages[0], self.config_panel, *pages[1:]]
+
+    def config_panel(self, configdialog: Any) -> tuple[str, Gtk.Grid]:
+        """
+        Return the title and the contents of the page of options.
+        """
+        grid = Gtk.Grid(border_width=12, column_spacing=6, row_spacing=6)
+        configdialog.add_checkbox(
+            grid, _("Color people by gender"), 0, "interface.person-gender-colors"
+        )
+        configdialog.add_checkbox(grid, _("Show tags"), 1, "interface.person-show-tags")
+        configdialog.add_checkbox(
+            grid, _("Show gender symbols"), 2, "interface.person-gender-symbols"
+        )
+        return _("Layout"), grid
+
+    def build_columns(self, preserve_col: bool = True) -> Gtk.Box:
+        """
+        Build the columns, with the gender and the tags after the name.
+        """
+        box = ListView.build_columns(self, preserve_col)
+        shown = [column for enabled, column, _size in self.column_order() if enabled]
+        if self.model and self.COL_NAME in shown:
+            self.columns[shown.index(self.COL_NAME)].set_cell_data_func(
+                self.renderer, self.show_name
+            )
+        return box
+
+    def foreground_color(
+        self,
+        column: Gtk.TreeViewColumn,
+        renderer: Gtk.CellRendererText,
+        model: Gtk.TreeModel,
+        iter_: Gtk.TreeIter,
+        data: Any = None,
+    ) -> None:
+        """
+        Set the color of the text to the one of the gender or of the tag.
+        """
+        if self._config.get("interface.person-gender-colors"):
+            color = model.get_value(iter_, model.COL_GENDER_COLOR)
+            renderer.set_property("foreground", color or None)
+        else:
+            ListView.foreground_color(self, column, renderer, model, iter_, data)
+
+    def show_name(
+        self,
+        column: Gtk.TreeViewColumn,
+        renderer: Gtk.CellRendererText,
+        model: Gtk.TreeModel,
+        iter_: Gtk.TreeIter,
+        data: Any = None,
+    ) -> None:
+        """
+        Set the color of the name, and add the symbol of the gender and squares in
+        the colors of the tags to it.
+        """
+        self.foreground_color(column, renderer, model, iter_, data)
+        added = ""
+        if self._config.get("interface.person-gender-symbols"):
+            symbol = model.get_value(iter_, model.COL_GENDER_SYMBOL)
+            if symbol:
+                added += " " + symbol
+        if self._config.get("interface.person-show-tags"):
+            for color in model.get_value(iter_, model.COL_TAG_COLORS).split():
+                added += ' <span foreground="%s">\u25a0</span>' % color
+        if added:
+            name = escape(model.get_value(iter_, self.COL_NAME))
+            renderer.set_property("markup", name + added)
 
     def navigation_type(self):
         """

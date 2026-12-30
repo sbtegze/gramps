@@ -41126,6 +41126,14 @@ msgstr "Házassági adatok mutatása"
 msgid "Show unknown people"
 msgstr "Ismeretlen emberek mutatása"
 
+#: ../gramps/plugins/lib/libpersonview.py
+msgid "Color people by gender"
+msgstr "Nemek színkódolása"
+
+#: ../gramps/plugins/lib/libpersonview.py
+msgid "Show gender symbols"
+msgstr "Nemek jelölése"
+
 #: ../gramps/plugins/view/pedigreeview.py:2249
 msgid "Show tags"
 msgstr "Címkék mutatása"
