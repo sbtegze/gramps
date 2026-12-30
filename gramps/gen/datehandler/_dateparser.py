@@ -533,6 +533,9 @@ class DateParser:
         self._range = re.compile(
             r"(bet|bet.|between)\s+(?P<start>.+)\s+and\s+(?P<stop>.+)", re.IGNORECASE
         )
+        # language independent notation: "start..stop", "start.." or "..stop"
+        # A third period belongs to the start date, e.g. "1900. 01. 01...1910"
+        self._dot_range = re.compile(r"(?P<start>.*?)\.\.(?!\.)(?P<stop>.*)")
         self._quarter = re.compile(
             r"[qQ](?P<quarter>[1-4])\s+(?P<year>.+)", re.IGNORECASE
         )
@@ -749,7 +752,7 @@ class DateParser:
             m = self._get_int(groups[1])
             d = self._get_int(groups[2])
             value = (d, m, y, False)
-            if not check((d, m, y)):
+            if check and not check((d, m, y)):
                 value = Date.EMPTY
             return value
 
@@ -916,6 +919,54 @@ class DateParser:
             return 1
         return 0
 
+    def match_dot_range(
+        self,
+        text: str,
+        cal: int,
+        ny: int | tuple[int, int],
+        qual: int,
+        date: Date,
+    ) -> bool:
+        """
+        Try matching "start..stop" (between), "start.." (after) or "..stop" (before).
+
+        :param text: The text to parse.
+        :type text: str
+        :param cal: The calendar of the date.
+        :type cal: int
+        :param ny: The new year code of the date.
+        :type ny: int | tuple[int, int]
+        :param qual: The quality of the date.
+        :type qual: int
+        :param date: The date to set on success.
+        :type date: Date
+        :returns: ``True`` if the date has been set.
+        :rtype: bool
+        """
+        match = self._dot_range.match(text)
+        if not match:
+            return False
+        subdates: list[tuple[int, int, int, bool] | None] = []
+        for part in (match.group("start").strip(), match.group("stop").strip()):
+            if not part:
+                subdates.append(None)
+                continue
+            part, bc = self.match_bce(part)
+            subdate = self._parse_subdate(part, self.parser[cal], cal)
+            if subdate == Date.EMPTY:
+                return False
+            subdates.append(self.invert_year(subdate) if bc else subdate)
+        start, stop = subdates
+        if start and stop:
+            date.set(qual, Date.MOD_RANGE, cal, start + stop, newyear=ny)
+        elif start:
+            date.set(qual, Date.MOD_AFTER, cal, start, newyear=ny)
+        elif stop:
+            date.set(qual, Date.MOD_BEFORE, cal, stop, newyear=ny)
+        else:
+            return False
+        return True
+
     def match_range(self, text, cal, ny, qual, date):
         """
         Try matching range date.
@@ -1063,6 +1114,8 @@ class DateParser:
         text, cal = self.match_calendar(text, cal)
         text, qual = self.match_quality(text, qual)
 
+        if self.match_dot_range(text, cal, newyear, qual, date):
+            return
         if self.match_span(text, cal, newyear, qual, date):
             return
         if self.match_range(text, cal, newyear, qual, date):

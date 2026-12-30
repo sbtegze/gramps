@@ -25,7 +25,7 @@
 #
 # -------------------------------------------------------------------------
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 # -------------------------------------------------------------------------
 #
@@ -42,8 +42,14 @@ from gi.repository import Gtk
 # -------------------------------------------------------------------------
 from gramps.gen.db import DbTxn
 from gramps.gen.db.utils import make_database
-from gramps.gen.lib import Person, Tag
-from gramps.gui.widgets import MonitoredRadioButtons, MonitoredTagList
+from gramps.gen.datehandler import displayer
+from gramps.gen.lib import Date, Person, Tag
+from gramps.gui.widgets import (
+    MonitoredDate,
+    MonitoredRadioButtons,
+    MonitoredTagList,
+    ValidatableMaskedEntry,
+)
 from gramps.gui.widgets.wrapbox import WrapBox
 
 
@@ -245,6 +251,83 @@ class TestWrapBox(unittest.TestCase):
         box = WrapBox()
         self.assertEqual(tuple(box.get_preferred_width()), (0, 0))
         self.assertEqual(box.get_preferred_height_for_width(50)[0], 0)
+
+
+# -------------------------------------------------------------------------
+#
+# TestDate
+#
+# -------------------------------------------------------------------------
+class TestDate(unittest.TestCase):
+    """
+    Tests for showing the typed date in the preferred date format.
+    """
+
+    def leave(self, text: str, readonly: bool = False) -> tuple[str, Date]:
+        """
+        Type a text in a date entry and leave the entry.
+
+        :param text: The text to type.
+        :type text: str
+        :param readonly: Whether the entry is read only.
+        :type readonly: bool
+        :returns: The text shown after leaving the entry, and the date.
+        :rtype: tuple[str, Date]
+        """
+        date = Date()
+        entry = ValidatableMaskedEntry()
+        self.addCleanup(entry.destroy)
+        MonitoredDate(entry, Gtk.Button(), date, None, [], readonly)
+        entry.set_text(text)
+        entry.emit("focus-out-event", Gdk.Event.new(Gdk.EventType.FOCUS_CHANGE))
+        return entry.get_text(), date
+
+    def test_compact_date(self) -> None:
+        """
+        A compact date is shown in the preferred format.
+        """
+        text, date = self.leave("19800504")
+        self.assertEqual(text, displayer.display(Date(1980, 5, 4)))
+        self.assertEqual(date.get_ymd(), (1980, 5, 4))
+
+    def test_ranges(self) -> None:
+        """
+        Rewriting the text of a range does not change the date.
+        """
+        for typed, modifier in (
+            ("1900-01-01..1980-05-04", Date.MOD_RANGE),
+            ("1900-01-01..", Date.MOD_AFTER),
+            ("..1980-05-04", Date.MOD_BEFORE),
+        ):
+            with self.subTest(typed=typed):
+                text, date = self.leave(typed)
+                self.assertEqual(date.get_modifier(), modifier)
+                self.assertEqual(text, displayer.display(date))
+                self.assertNotIn("..", text)
+
+    def test_invalid_text_is_kept(self) -> None:
+        """
+        A text that is not a date is not changed.
+        """
+        self.assertEqual(self.leave("1900-13-45")[0], "1900-13-45")
+
+    def test_lossy_format_is_not_used(self) -> None:
+        """
+        The typed text is kept if the formatted one would not give the date.
+        """
+        with patch(
+            "gramps.gui.widgets.monitoredwidgets.displayer.display",
+            return_value="unknown",
+        ):
+            text, date = self.leave("19800504")
+        self.assertEqual(text, "19800504")
+        self.assertEqual(date.get_ymd(), (1980, 5, 4))
+
+    def test_readonly(self) -> None:
+        """
+        A read only entry is not changed.
+        """
+        self.assertEqual(self.leave("19800504", True)[0], "19800504")
 
 
 if __name__ == "__main__":

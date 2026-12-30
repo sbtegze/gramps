@@ -719,6 +719,8 @@ class MonitoredDate:
 
         self.text_obj.connect("validate", self.validate)
         self.text_obj.connect("content-changed", self.set_date)
+        if not readonly:
+            self.text_obj.connect("focus-out-event", self.cb_format_date)
         self.button_obj.connect("clicked", self.invoke_date_editor)
 
         self.text_obj.set_text(displayer.display(self.date_obj))
@@ -743,6 +745,25 @@ class MonitoredDate:
             return ValidationError(_("Bad Date"))
         elif self.date_obj.to_calendar(calendar_name=Date.CAL_GREGORIAN) >> NextYear():
             return ValidationError(_("Date more than one year in the future"))
+
+    def cb_format_date(self, widget: Gtk.Widget, event: Gdk.EventFocus) -> bool:
+        """
+        Show the typed date in the preferred date format on leaving the entry.
+
+        :param widget: The text entry.
+        :type widget: Gtk.Widget
+        :param event: The focus event.
+        :type event: Gdk.EventFocus
+        :returns: ``False``, because the entry has to handle the event too.
+        :rtype: bool
+        """
+        text = displayer.display(self.date_obj)
+        # Setting the text parses it again, so it must give the same date
+        if text != self.text_obj.get_text() and parser.parse(text).is_equal(
+            self.date_obj
+        ):
+            self.update_after_editor(self.date_obj)
+        return False
 
     def invoke_date_editor(self, obj):
         """

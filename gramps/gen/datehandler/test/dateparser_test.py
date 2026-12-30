@@ -165,5 +165,141 @@ class Test_generate_variants(unittest.TestCase):
         self.assertIn("Maj", v)
 
 
+# ------------------------------------------------------------
+#
+# DotRangeTest
+#
+# ------------------------------------------------------------
+class DotRangeTest(unittest.TestCase):
+    """
+    Test the language independent ".." notation of date ranges.
+    """
+
+    def setUp(self) -> None:
+        """
+        Create English, Hungarian and German parsers.
+        """
+        self.parsers = [
+            GrampsLocale(lang=lang).date_parser for lang in ("en", "hu", "de")
+        ]
+
+    def check(
+        self,
+        text: str,
+        modifier: int,
+        start: tuple[int, int, int],
+        stop: tuple[int, int, int] = (0, 0, 0),
+    ) -> None:
+        """
+        Check the result of parsing the text with each parser.
+
+        :param text: The text to parse.
+        :type text: str
+        :param modifier: The expected date modifier.
+        :type modifier: int
+        :param start: The expected year, month and day of the start date.
+        :type start: tuple[int, int, int]
+        :param stop: The expected year, month and day of the stop date.
+        :type stop: tuple[int, int, int]
+        """
+        for parser in self.parsers:
+            with self.subTest(text=text, parser=type(parser).__name__):
+                date = parser.parse(text)
+                self.assertEqual(date.get_modifier(), modifier)
+                self.assertEqual(date.get_ymd(), start)
+                self.assertEqual(date.get_stop_ymd(), stop)
+
+    def test_closed(self) -> None:
+        """
+        Two dates give a range.
+        """
+        for text in (
+            "1900-01-01..1980-05-04",
+            "1900-01-01 .. 1980-05-04",
+            "19000101..19800504",
+        ):
+            self.check(text, Date.MOD_RANGE, (1900, 1, 1), (1980, 5, 4))
+
+    def test_years(self) -> None:
+        """
+        Incomplete dates are accepted.
+        """
+        self.check("1900..1980-05", Date.MOD_RANGE, (1900, 0, 0), (1980, 5, 0))
+
+    def test_open_end(self) -> None:
+        """
+        A missing stop date gives an "after" date.
+        """
+        self.check("1900-01-01..", Date.MOD_AFTER, (1900, 1, 1))
+        self.check("19000101..", Date.MOD_AFTER, (1900, 1, 1))
+
+    def test_open_start(self) -> None:
+        """
+        A missing start date gives a "before" date.
+        """
+        self.check("..1980-05-04", Date.MOD_BEFORE, (1980, 5, 4))
+        self.check("..19800504", Date.MOD_BEFORE, (1980, 5, 4))
+
+    def test_trailing_period(self) -> None:
+        """
+        The period closing a Hungarian date is not part of the separator.
+        """
+        date = GrampsLocale(lang="hu").date_parser.parse("1900. 01. 01...1980. 05. 04.")
+        self.assertEqual(date.get_modifier(), Date.MOD_RANGE)
+        self.assertEqual(date.get_ymd(), (1900, 1, 1))
+        self.assertEqual(date.get_stop_ymd(), (1980, 5, 4))
+
+    def test_quality_calendar_and_bce(self) -> None:
+        """
+        Quality, calendar and era are kept.
+        """
+        parser = self.parsers[0]
+        date = parser.parse("est 1700..1710 (julian)")
+        self.assertEqual(date.get_modifier(), Date.MOD_RANGE)
+        self.assertEqual(date.get_quality(), Date.QUAL_ESTIMATED)
+        self.assertEqual(date.get_calendar(), Date.CAL_JULIAN)
+        date = parser.parse("50 BCE..20")
+        self.assertEqual(date.get_ymd(), (-50, 0, 0))
+        self.assertEqual(date.get_stop_ymd(), (20, 0, 0))
+
+    def test_hungarian_display(self) -> None:
+        """
+        The Hungarian text uses the modifiers, and gives the same date again.
+        """
+        locale = GrampsLocale(lang="hu")
+        for text, expected in (
+            ("1980..", "1980 után"),
+            ("..1980", "1980 előtt"),
+            ("1980..1990", "1980 és 1990 között"),
+        ):
+            with self.subTest(text=text):
+                date = locale.date_parser.parse(text)
+                shown = locale.date_displayer.display(date)
+                self.assertEqual(shown, expected)
+                self.assertTrue(locale.date_parser.parse(shown).is_equal(date))
+
+    def test_invalid(self) -> None:
+        """
+        Text that is not a valid range stays text.
+        """
+        for text in (
+            "..",
+            "...",
+            "foo..1980",
+            "1900..foo",
+            "1900-13-01..",
+            "1900..1950..1980",
+        ):
+            self.check(text, Date.MOD_TEXTONLY, (0, 0, 0))
+
+    def test_compact_date_without_validity_check(self) -> None:
+        """
+        A compact date is accepted in calendars that have no validity check.
+        """
+        date = self.parsers[0].parse("57000101.. (hebrew)")
+        self.assertEqual(date.get_modifier(), Date.MOD_AFTER)
+        self.assertEqual(date.get_calendar(), Date.CAL_HEBREW)
+
+
 if __name__ == "__main__":
     unittest.main()
